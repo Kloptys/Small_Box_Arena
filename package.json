@@ -1,0 +1,22 @@
+{
+  "name": "small-box-arena",
+  "version": "2.0.0",
+  "description": "Small-Box Arena — Real-Time Multiplayer Action Game Platform (Dual Transport: WebSocket TCP & WebRTC UDP DataChannel)",
+  "type": "module",
+  "main": "server/index.js",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "start:ws": "node server/index.js --transport=ws --port=3001",
+    "start:webrtc": "node server/index.js --transport=webrtc --port=3002",
+    "test": "node tests/verify_architecture.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.2.1",
+    "node-datachannel": "^0.33.6",
+    "ws": "^8.21.0"
+  }
+}

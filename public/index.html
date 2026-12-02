@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Small-Box Arena</title>
+  <meta name="description" content="Small-Box Arena — Online Multiplayer Mini-Games.">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="index.css">
+</head>
+<body>
+
+  <!-- ======================================================================
+       SCREEN 1: INITIAL LANDING PAGE (HOST OR JOIN LOBBY)
+       ====================================================================== -->
+  <div id="entry-screen" class="entry-screen">
+    <div class="entry-brand">
+      <h1 class="entry-title">SMALL-BOX <span>ARENA</span></h1>
+      <p class="entry-subtitle">Online Multiplayer Mini-Games</p>
+    </div>
+
+    <div class="entry-cards">
+      <!-- Host Card -->
+      <section class="panel entry-card">
+        <div>
+          <h2>Host a Lobby</h2>
+          <p>Create a new room, get a 4-digit lobby code, and choose games for everyone in the lobby.</p>
+        </div>
+        <button id="btn-entry-host" class="btn btn-blue btn-full">HOST LOBBY</button>
+      </section>
+
+      <!-- Join Card -->
+      <section class="panel entry-card">
+        <div>
+          <h2>Join a Lobby</h2>
+          <p>Enter a 4-digit lobby code from your host to join the room and pick your color.</p>
+        </div>
+        <div>
+          <div class="code-inputs-container" id="entry-join-code-container">
+            <input type="text" id="code-input-0" class="code-char-input" inputmode="numeric" maxlength="1" data-index="0">
+            <input type="text" id="code-input-1" class="code-char-input" inputmode="numeric" maxlength="1" data-index="1">
+            <input type="text" id="code-input-2" class="code-char-input" inputmode="numeric" maxlength="1" data-index="2">
+            <input type="text" id="code-input-3" class="code-char-input" inputmode="numeric" maxlength="1" data-index="3">
+          </div>
+          <button id="btn-entry-join" class="btn btn-green btn-full">JOIN LOBBY</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="entry-error" class="entry-error hidden"></div>
+  </div>
+
+  <!-- ======================================================================
+       SCREEN 2: MAIN LOBBY & ARENA DASHBOARD (SHOWN AFTER HOST / JOIN)
+       ====================================================================== -->
+  <div id="app-container" class="app-container hidden">
+
+    <!-- Global Header -->
+    <header class="app-header">
+      <div class="header-logo" id="logo-button">
+        <div class="logo-title">SMALL-BOX <span class="accent-word">ARENA</span></div>
+      </div>
+
+      <div class="header-controls">
+        <button id="toggle-help" class="btn btn-icon" title="How to Play">?</button>
+        <button id="toggle-audio" class="btn btn-icon" title="Mute / Unmute">
+          <span id="audio-icon">🔊</span>
+        </button>
+        <div class="volume-slider-container">
+          <span class="slider-label">VOL</span>
+          <input type="range" id="volume-slider" min="0" max="100" value="50" class="clean-slider">
+        </div>
+      </div>
+    </header>
+
+    <main id="dashboard-grid" class="dashboard-grid">
+
+      <!-- LEFT SIDEBAR -->
+      <aside class="sidebar">
+
+        <!-- TOP: PLAYERS, COLOR SELECTION & SPECTATOR TOGGLE -->
+        <section class="panel sidebar-panel">
+          <h2 class="panel-title">Players</h2>
+          <p class="roster-hint">Click an available color to select, or join Spectators.</p>
+
+          <div class="color-slots-list" id="color-slots-list">
+            <button class="color-slot-btn slot-p1" data-role="p1" id="slot-btn-p1">
+              <span class="slot-left">
+                <span class="color-dot dot-p1"></span>
+                <span class="slot-color-name">Blue</span>
+              </span>
+              <span class="slot-occupant" id="occ-p1">Select</span>
+            </button>
+
+            <button class="color-slot-btn slot-p2" data-role="p2" id="slot-btn-p2">
+              <span class="slot-left">
+                <span class="color-dot dot-p2"></span>
+                <span class="slot-color-name">Red</span>
+              </span>
+              <span class="slot-occupant" id="occ-p2">Select</span>
+            </button>
+
+            <button class="color-slot-btn slot-p3" data-role="p3" id="slot-btn-p3">
+              <span class="slot-left">
+                <span class="color-dot dot-p3"></span>
+                <span class="slot-color-name">Yellow</span>
+              </span>
+              <span class="slot-occupant" id="occ-p3">Select</span>
+            </button>
+
+            <button class="color-slot-btn slot-p4" data-role="p4" id="slot-btn-p4">
+              <span class="slot-left">
+                <span class="color-dot dot-p4"></span>
+                <span class="slot-color-name">Green</span>
+              </span>
+              <span class="slot-occupant" id="occ-p4">Select</span>
+            </button>
+          </div>
+
+          <div class="spectator-box">
+            <div class="spectator-header">
+              <span class="spectator-label">Spectators (<span id="spectator-count">0</span>)</span>
+              <button id="btn-become-spectator" class="btn btn-sm">Watch as Spectator</button>
+            </div>
+            <div id="spectator-list" class="spectator-list">
+              <span style="font-size: 0.78rem; color: var(--text-muted);">None</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- BOTTOM-LEFT: LOBBY CODE & DISCONNECT ONLY -->
+        <section class="panel sidebar-panel lobby-footer-panel">
+          <h2 class="panel-title">Lobby</h2>
+
+          <div class="lobby-code-box">
+            <div class="lobby-code-meta">
+              <span class="lobby-code-label">Lobby Code</span>
+              <span id="lobby-code-val" class="lobby-code-value">----</span>
+            </div>
+            <button id="btn-copy-code" class="btn btn-icon" title="Copy Lobby Code">📋</button>
+          </div>
+
+          <div class="lobby-role-summary">
+            <span>Your Role:</span>
+            <strong id="lobby-my-role">-</strong>
+          </div>
+
+          <button id="btn-disconnect" class="btn btn-outline-red btn-full">DISCONNECT</button>
+        </section>
+      </aside>
+
+      <!-- CENTER STAGE: GAME SELECTION MENU OR ACTIVE GAME -->
+      <section class="panel main-stage">
+
+        <!-- GAME SELECTION MENU -->
+        <div id="game-selector-screen" class="screen-view active">
+          <div class="menu-header-row">
+            <h1 class="screen-heading">Game Selection Menu</h1>
+            <span id="active-players-pill" class="active-count-pill">1 Active Player</span>
+          </div>
+
+          <div id="guest-notice" class="guest-notice hidden">
+            You joined this lobby. Only the Host can choose and start a game.
+          </div>
+
+          <div id="menu-inline-error" class="entry-error hidden" style="margin-top: 0; margin-bottom: 1rem;"></div>
+
+          <div id="game-grid" class="game-grid">
+            <!-- Sumo Bumpers -->
+            <article class="game-card accent-blue" data-game="bumpers" id="card-bumpers" tabindex="0">
+              <div class="card-top">
+                <span class="game-icon">🪐</span>
+                <span class="players-badge">2–4 Players</span>
+              </div>
+              <h3 class="game-title">Sumo Bumpers</h3>
+              <p class="game-desc">Push rivals out of the shrinking arena ring using momentum and boost surges. Last bumper standing wins the round.</p>
+              <div class="card-controls-hint">Move: WASD / Arrows · Boost: Space</div>
+              <button class="btn btn-blue btn-full card-play-btn">SELECT GAME</button>
+            </article>
+
+            <!-- Symmetry Clash -->
+            <article class="game-card accent-yellow" data-game="symmetryclash" id="card-symmetryclash" tabindex="0">
+              <div class="card-top">
+                <span class="game-icon">⬡</span>
+                <span class="players-badge">2–4 Players</span>
+              </div>
+              <h3 class="game-title">Symmetry Clash</h3>
+              <p class="game-desc">Orbit around a shrinking hexagonal arena, fire rapid energy bolts across the center, and knock opponents off the edge.</p>
+              <div class="card-controls-hint">Orbit: A / D · Aim &amp; Fire: Left Click</div>
+              <button class="btn btn-yellow btn-full card-play-btn">SELECT GAME</button>
+            </article>
+
+            <!-- Arena Showdown -->
+            <article class="game-card accent-red" data-game="showdown" id="card-showdown" tabindex="0">
+              <div class="card-top">
+                <span class="game-icon">🥏</span>
+                <span class="players-badge">2 Players</span>
+              </div>
+              <h3 class="game-title">Arena Showdown</h3>
+              <p class="game-desc">Fast-paced 2-player air hockey duel. Defend your goal zone, trigger power strikes, and smash the puck past your rival.</p>
+              <div class="card-controls-hint">Move: WASD / Arrows · Strike: Space</div>
+              <button class="btn btn-red btn-full card-play-btn">SELECT GAME</button>
+            </article>
+          </div>
+        </div>
+
+        <!-- ACTIVE GAME ARENA -->
+        <div id="game-arena-screen" class="screen-view">
+          <div class="arena-top-bar">
+            <button id="exit-game" class="btn btn-sm">◀ Back to Menu</button>
+            <h2 id="active-game-title" class="active-game-title">Sumo Bumpers</h2>
+            <div class="arena-top-right">
+              <span class="arena-room-pill">LOBBY <span id="arena-room-code-val">----</span></span>
+              <button id="restart-game" class="btn btn-icon" title="Restart Match">🔄</button>
+            </div>
+          </div>
+
+          <div class="canvas-wrapper" id="canvas-wrapper">
+            <canvas id="game-canvas" width="800" height="500"></canvas>
+
+            <div id="spectator-banner" class="spectator-banner hidden">👁 SPECTATING MATCH</div>
+
+            <!-- Hidden Developer Diagnostics Overlay (toggle via F3 only) -->
+            <div id="diagnostics-overlay" class="diagnostics-overlay hidden">
+              <div class="diag-header">
+                <span>NET DIAGNOSTICS</span>
+                <span id="diag-transport">WS / TCP</span>
+              </div>
+              <div class="diag-row"><span>Channel:</span> <span id="diag-channel" class="diag-val">OFFLINE</span></div>
+              <div class="diag-row"><span>Tick:</span> <span id="diag-tick" class="diag-val">0</span></div>
+              <div class="diag-row"><span>RTT / Jitter:</span> <span id="diag-rtt" class="diag-val">0.0 / 0.0 ms</span></div>
+              <div class="diag-row"><span>RX:</span> <span id="diag-rx" class="diag-val">0.00 KB/s (0 pps)</span></div>
+              <div class="diag-row"><span>TX:</span> <span id="diag-tx" class="diag-val">0.00 KB/s (0 pps)</span></div>
+              <div class="diag-row"><span>Snaps:</span> <span id="diag-snaps" class="diag-val">0 (0/min)</span></div>
+              <div class="diag-row"><span>Input→Render:</span> <span id="diag-i2r" class="diag-val">0.0 ms</span></div>
+              <div class="diag-row"><span>Rewind Hits:</span> <span id="diag-lagcomp" class="diag-val">0</span></div>
+              <div class="diag-actions">
+                <div class="diag-interp-row">
+                  <span>Interp: <strong id="diag-interp-label">75 ms</strong></span>
+                  <input type="range" id="diag-interp-slider" min="50" max="100" value="75" class="clean-slider">
+                </div>
+                <button id="btn-diag-record" class="btn btn-sm btn-outline-red btn-full">● START CSV LOG</button>
+              </div>
+            </div>
+
+            <!-- Victory Overlay -->
+            <div id="victory-overlay" class="canvas-overlay hidden">
+              <div class="panel overlay-box">
+                <h3 id="victory-banner">Blue Wins!</h3>
+                <p id="victory-details" style="color: var(--text-secondary);">Score</p>
+                <div class="overlay-buttons">
+                  <button id="next-round-btn" class="btn btn-blue">Play Again</button>
+                  <button id="menu-return-btn" class="btn">Back to Menu</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="screen-controls">
+              <button id="btn-widescreen" class="btn btn-icon btn-sm" title="Toggle Widescreen">🔲</button>
+              <button id="btn-fullscreen" class="btn btn-icon btn-sm" title="Toggle Fullscreen">⛶</button>
+            </div>
+          </div>
+
+          <div class="arena-footer">
+            <div id="controls-summary-text"></div>
+          </div>
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <!-- HOST GAME LAUNCH MODAL -->
+  <div id="game-launch-modal" class="modal-overlay hidden">
+    <div class="panel modal-box">
+      <div class="modal-header">
+        <h2 id="launch-game-title">Start Match</h2>
+        <button id="close-launch-modal" class="close-btn">&times;</button>
+      </div>
+
+      <div id="match-preview-box" class="match-preview-box"></div>
+
+      <div id="game-mods-section">
+        <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.55rem;">Optional Modifiers</p>
+        <div class="mods-grid">
+          <label class="mod-option" id="mod-wrap-turbo" title="Speed multiplier 1.4x">
+            <input type="checkbox" id="mod-turbo">
+            <span id="mod-label-turbo">⚡ Turbo</span>
+          </label>
+          <label class="mod-option" id="mod-wrap-lunar" title="Low-friction floaty physics">
+            <input type="checkbox" id="mod-lunar">
+            <span id="mod-label-lunar">🌌 Lunar</span>
+          </label>
+          <label class="mod-option" id="mod-wrap-chaos" title="Oversized players and objects">
+            <input type="checkbox" id="mod-chaos">
+            <span id="mod-label-chaos">👹 Chaos Size</span>
+          </label>
+          <label class="mod-option" id="mod-wrap-dvd" title="Turns the puck into a bouncing DVD disc">
+            <input type="checkbox" id="mod-dvd">
+            <span>💿 DVD Disc</span>
+          </label>
+          <label class="mod-option" id="mod-wrap-pinball" title="Adds stationary pinball bumpers to the rink">
+            <input type="checkbox" id="mod-pinball">
+            <span>🕹️ Pinball Bumpers</span>
+          </label>
+          <label class="mod-option" id="mod-wrap-blackhole" title="Spawns a gravity well pulling players to the center">
+            <input type="checkbox" id="mod-blackhole">
+            <span>🕳️ Black Hole</span>
+          </label>
+        </div>
+      </div>
+
+      <button id="btn-launch-game" class="btn btn-blue btn-full">START MATCH</button>
+    </div>
+  </div>
+
+  <!-- HOW TO PLAY MODAL -->
+  <div id="help-modal" class="modal-overlay hidden">
+    <div class="panel modal-box help-modal-box">
+      <div class="modal-header">
+        <h2>How to Play</h2>
+        <button id="close-modal" class="close-btn">&times;</button>
+      </div>
+      <div class="help-list">
+        <div class="help-item">
+          <h3>Lobby &amp; Spectator Mode</h3>
+          <p>Choose your color (Blue, Red, Yellow, or Green) or switch to Spectator in the left panel. Only the Host can launch games. If there are too many or too few active players for a game, extra players can switch to Spectator so the game becomes playable.</p>
+        </div>
+        <div class="help-item">
+          <h3>Sumo Bumpers (2–4 Players)</h3>
+          <p>Move with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>Arrow Keys</kbd>, and press <kbd>Space</kbd> or <kbd>Enter</kbd> to boost and knock opponents out of the shrinking ring.</p>
+        </div>
+        <div class="help-item">
+          <h3>Symmetry Clash (2–4 Players)</h3>
+          <p>Orbit with <kbd>A</kbd>/<kbd>D</kbd> (or <kbd>◀</kbd>/<kbd>▶</kbd>), aim with your mouse, and press <kbd>Left Click</kbd> to shoot energy bolts.</p>
+        </div>
+        <div class="help-item">
+          <h3>Arena Showdown (2 Players)</h3>
+          <p>Move your paddle with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>Arrows</kbd> and press <kbd>Space</kbd> for a power strike.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
