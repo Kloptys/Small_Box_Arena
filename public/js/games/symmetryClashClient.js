@@ -41,8 +41,9 @@ export default class SymmetryClashClient {
     this.mods = options.mods || {};
 
     this.particles = new ParticleSystem();
-    this.predictor = new ClientPredictor();
+    this.predictor = new ClientPredictor(options.seqCounter || null);
     this.interpolator = new EntityInterpolator();
+    this.lastAuthTick = -1;
 
     this.paused = false;
     this.winner = null;
@@ -111,7 +112,14 @@ export default class SymmetryClashClient {
   }
 
   onServerSnapshot(packet) {
-    this.interpolator.pushSnapshot(packet);
+    if (!packet || typeof packet.tick !== 'number') return;
+    // Allow mildly reordered UDP snapshots into the interpolation buffer,
+    // but NEVER apply stale ticks to local prediction/reconciliation, arena state, or events.
+    if (this.lastAuthTick < 0 || this.lastAuthTick - packet.tick <= 20) {
+      this.interpolator.pushSnapshot(packet);
+    }
+    if (packet.tick <= this.lastAuthTick) return;
+    this.lastAuthTick = packet.tick;
 
     if (packet.arena) {
       this.platformR = packet.arena.platformR ?? this.platformR;
@@ -121,10 +129,9 @@ export default class SymmetryClashClient {
       }
       if (packet.arena.winner && !this.winner) {
         this.winner = packet.arena.winner;
-        const winKey = this.winner === 'draw' ? 'p1' : this.winner;
         const scoreStr = this.activeSlots.map((s) => `${PLAYER_NAMES[s]}: ${this.scores[s] ?? 0}♥`).join(' · ');
         audio.playVictory();
-        this.onGameOver(winKey, scoreStr);
+        this.onGameOver(this.winner, scoreStr);
       }
     }
 

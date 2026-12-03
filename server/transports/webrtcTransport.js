@@ -9,7 +9,7 @@
 import { WebSocketServer } from 'ws';
 import nodeDataChannel from 'node-datachannel';
 import { buildRtcSignalPacket, PACKET_TYPES, safeParsePacket } from '../../shared/protocol.js';
-import { ServerClientConnection } from './transportInterface.js';
+import { MAX_WS_PAYLOAD_BYTES, ServerClientConnection } from './transportInterface.js';
 
 const { PeerConnection } = nodeDataChannel;
 
@@ -99,6 +99,13 @@ class WebRtcClientConnection extends ServerClientConnection {
       this.dc.onMessage((msg) => {
         const rawStr = typeof msg === 'string' ? msg : Buffer.from(msg).toString('utf8');
         const byteLen = Buffer.byteLength(rawStr, 'utf8');
+        const verdict = this.checkIncomingRate(byteLen);
+        if (verdict === 'disconnect') {
+          this.cleanup();
+          return;
+        }
+        if (verdict === 'drop') return;
+
         this.bytesReceived += byteLen;
         this.packetsReceived++;
 
@@ -183,7 +190,11 @@ export class WebRtcTransportServer {
     this.nextClientId = 1;
     this.clients = new Map();
 
-    this.wss = new WebSocketServer({ server: httpServer, path: '/ws' });
+    this.wss = new WebSocketServer({
+      server: httpServer,
+      path: '/ws',
+      maxPayload: MAX_WS_PAYLOAD_BYTES
+    });
 
     this.wss.on('connection', (ws) => {
       const clientId = `rtc-${this.nextClientId++}`;
@@ -196,6 +207,14 @@ export class WebRtcTransportServer {
         const byteLen = Buffer.isBuffer(rawBuf)
           ? rawBuf.length
           : Buffer.byteLength(String(rawBuf), 'utf8');
+
+        const verdict = conn.checkIncomingRate(byteLen);
+        if (verdict === 'disconnect') {
+          ws.close(1008, 'Rate or payload limit exceeded');
+          return;
+        }
+        if (verdict === 'drop') return;
+
         conn.bytesReceived += byteLen;
         conn.packetsReceived++;
 

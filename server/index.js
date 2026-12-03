@@ -68,7 +68,9 @@ export function createSmallBoxServer({
   const transportServer = new TransportClass(httpServer, {
     onConnect: () => {},
     onPacket: (conn, packet) => {
-      roomManager.handlePacket(conn, packet);
+      Promise.resolve(roomManager.handlePacket(conn, packet)).catch((err) => {
+        console.error('[Server] Unhandled packet rejection:', err.message);
+      });
     },
     onDisconnect: (conn) => {
       roomManager.handleDisconnect(conn);

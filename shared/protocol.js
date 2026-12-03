@@ -49,6 +49,7 @@ export function buildRoomStatePacket({
   players,
   members = [],
   matchPlayers = [],
+  matchId = 0,
   hostSlot = 'p1',
   hostMemberId = null,
   isHost = false,
@@ -70,6 +71,7 @@ export function buildRoomStatePacket({
     players,
     members,
     matchPlayers,
+    matchId,
     activeGame,
     mods
   };

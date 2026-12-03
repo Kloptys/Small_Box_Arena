@@ -39,6 +39,7 @@ export class RoomManager {
       nextMemberNum: 1,
       hostMemberId: null,
       activeGame: null,
+      matchId: 0,
       matchPlayers: [], // Exact slots playing in current match (others spectate)
       mods: {},
       session: null
@@ -77,29 +78,34 @@ export class RoomManager {
   }
 
   async handlePacket(conn, packet) {
-    switch (packet.type) {
-      case PACKET_TYPES.JOIN_ROOM:
-        await this.handleJoinRoom(conn, packet);
-        break;
+    if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') return;
+    try {
+      switch (packet.type) {
+        case PACKET_TYPES.JOIN_ROOM:
+          await this.handleJoinRoom(conn, packet);
+          break;
 
-      case PACKET_TYPES.ROOM_ACTION:
-        this.handleRoomAction(conn, packet);
-        break;
+        case PACKET_TYPES.ROOM_ACTION:
+          this.handleRoomAction(conn, packet);
+          break;
 
-      case PACKET_TYPES.CLIENT_INPUT:
-        this.handleClientInput(conn, packet);
-        break;
+        case PACKET_TYPES.CLIENT_INPUT:
+          this.handleClientInput(conn, packet);
+          break;
 
-      case PACKET_TYPES.ACTION_EVENT:
-        this.handleActionEvent(conn, packet);
-        break;
+        case PACKET_TYPES.ACTION_EVENT:
+          this.handleActionEvent(conn, packet);
+          break;
 
-      case PACKET_TYPES.PING:
-        this.handlePing(conn, packet);
-        break;
+        case PACKET_TYPES.PING:
+          this.handlePing(conn, packet);
+          break;
 
-      default:
-        break;
+        default:
+          break;
+      }
+    } catch (err) {
+      console.error(`[RoomManager] Packet handling error (${packet.type}):`, err.message);
     }
   }
 
@@ -187,6 +193,7 @@ export class RoomManager {
         players: this.getActiveColorSlots(room),
         members: this.serializeMembers(room),
         matchPlayers: [...room.matchPlayers],
+        matchId: room.matchId,
         hostSlot: this.getHostSlot(room),
         hostMemberId: room.hostMemberId,
         isHost: conn.id === room.hostMemberId,
@@ -216,6 +223,7 @@ export class RoomManager {
           players,
           members,
           matchPlayers: [...room.matchPlayers],
+          matchId: room.matchId,
           hostSlot,
           hostMemberId: room.hostMemberId,
           isHost: member.id === room.hostMemberId,
@@ -276,7 +284,11 @@ export class RoomManager {
     }
 
     if (packet.action === 'START_MATCH') {
-      const gameKey = GAMES_CATALOG[packet.gameKey] ? packet.gameKey : 'bumpers';
+      const requestedKey = packet.gameKey;
+      const gameKey =
+        typeof requestedKey === 'string' && Object.hasOwn(GAMES_CATALOG, requestedKey)
+          ? requestedKey
+          : 'bumpers';
       const gameMeta = GAMES_CATALOG[gameKey];
 
       const readyColorSlots = this.getActiveColorSlots(room);
@@ -299,10 +311,21 @@ export class RoomManager {
         return;
       }
 
+      const rawMods = packet.mods && typeof packet.mods === 'object' ? packet.mods : {};
+      const cleanMods = {
+        turbo: Boolean(rawMods.turbo),
+        lunar: Boolean(rawMods.lunar),
+        chaos: Boolean(rawMods.chaos),
+        dvd: Boolean(rawMods.dvd),
+        pinball: Boolean(rawMods.pinball),
+        blackhole: Boolean(rawMods.blackhole)
+      };
+
       const matchSlots = [...readyColorSlots];
+      room.matchId++;
       room.activeGame = gameKey;
       room.matchPlayers = matchSlots;
-      room.mods = packet.mods || {};
+      room.mods = cleanMods;
 
       if (gameKey === 'bumpers') {
         room.session = new BumpersSession(matchSlots, room.mods);
@@ -315,6 +338,7 @@ export class RoomManager {
       this.broadcastRoomState(room);
     } else if (packet.action === 'RESTART_MATCH') {
       if (room.session) {
+        room.matchId++;
         room.session.restartMatch();
         this.broadcastRoomState(room);
       }

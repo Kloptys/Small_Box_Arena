@@ -20,10 +20,10 @@ const GAME_DRIVERS = {
 export class ArcadeSession {
   constructor(gameKey, activeSlots, mods = {}) {
     this.gameKey = gameKey;
-    this.driver = GAME_DRIVERS[gameKey];
-    if (!this.driver) {
-      throw new Error(`Unsupported game key: ${gameKey}`);
+    if (typeof gameKey !== 'string' || !Object.hasOwn(GAME_DRIVERS, gameKey)) {
+      throw new Error(`Unsupported game key: ${String(gameKey)}`);
     }
+    this.driver = GAME_DRIVERS[gameKey];
 
     this.activeSlots = [...activeSlots];
     this.mods = { ...mods };
@@ -43,16 +43,20 @@ export class ArcadeSession {
   }
 
   enqueueClientInput(slot, packet) {
-    if (!this.inputQueues[slot] || !Array.isArray(packet.inputs)) return;
+    if (!packet || !this.inputQueues[slot] || !Array.isArray(packet.inputs)) return;
 
-    const sorted = [...packet.inputs].sort((a, b) => a.seq - b.seq);
-    for (const item of sorted) {
-      if (typeof item.seq === 'number' && item.seq > this.lastQueuedSeq[slot]) {
+    const validInputs = packet.inputs
+      .slice(0, 16)
+      .filter((item) => item && typeof item === 'object' && Number.isFinite(item.seq));
+
+    validInputs.sort((a, b) => a.seq - b.seq);
+    for (const item of validInputs) {
+      if (item.seq > this.lastQueuedSeq[slot]) {
         this.inputQueues[slot].push({
           seq: item.seq,
-          tick: item.tick || 0,
-          mask: item.mask | 0,
-          aim: item.aim || 0
+          tick: Number.isFinite(item.tick) ? item.tick : 0,
+          mask: (Number(item.mask) || 0) & 31,
+          aim: Number.isFinite(item.aim) ? item.aim : 0
         });
         this.lastQueuedSeq[slot] = item.seq;
       }
@@ -70,7 +74,13 @@ export class ArcadeSession {
   handleActionEvent() {}
 
   restartMatch() {
+    const prevTick = this.state.tick;
+    for (const slot of this.state.slots) {
+      this.inputQueues[slot] = [];
+      this.heldInput[slot] = { mask: 0, aim: 0 };
+    }
     this.state = this.driver.create(this.activeSlots, this.mods);
+    this.state.tick = prevTick;
   }
 
   step(serverTime) {

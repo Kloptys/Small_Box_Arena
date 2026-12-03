@@ -97,7 +97,8 @@ export function createBumperEntity(slot, x, y, mods = {}) {
     shieldExpand: 0,
     eliminated: false,
     lastBoostTick: -100,
-    lastLagCompTick: -100
+    lastLagCompTick: -100,
+    lastLagCompBoostTick: -100
   };
 }
 
@@ -146,6 +147,7 @@ export function resetBumpersRound(state) {
     ent.eliminated = false;
     ent.lastBoostTick = -100;
     ent.lastLagCompTick = -100;
+    ent.lastLagCompBoostTick = -100;
   }
   state.ringRadius = BUMPERS_CONSTANTS.BASE_RING_RADIUS;
   state.ringColor = '#64748b';
@@ -422,27 +424,21 @@ export function validateAndApplyBumpersDash({
     return { accepted: false, reason: 'ATTACKER_INACTIVE' };
   }
 
-  // Prevent duplicate lag-comp triggers for the same boost action
+  // Prevent duplicate lag-comp triggers for the same boost action (blocks hold-key exploit)
   if (currentState.tick - attackerNow.lastLagCompTick < BUMPERS_CONSTANTS.DASH_COOLDOWN_TICKS) {
     return { accepted: false, reason: 'COOLDOWN' };
   }
 
-  // Attacker must have recently boosted or currently be boosting (anti-cheat authority check)
-  const recentlyBoosted =
-    attackerNow.isBoosting ||
-    attackerNow.boostTimer > 0 ||
-    currentState.tick - attackerNow.lastBoostTick <= 20;
-  if (!recentlyBoosted) {
-    // If ACTION_EVENT arrived a few ms before CLIENT_INPUT on unordered UDP, allow consuming boost budget directly
-    if (attackerNow.boostGauge >= attackerNow.boostCost) {
-      attackerNow.boostGauge -= attackerNow.boostCost;
-      attackerNow.isBoosting = true;
-      attackerNow.boostTimer = BUMPERS_CONSTANTS.BOOST_DURATION_TICKS;
-      attackerNow.shieldExpand = 20;
-      attackerNow.lastBoostTick = currentState.tick;
-    } else {
-      return { accepted: false, reason: 'NO_BOOST_BUDGET' };
-    }
+  // Attacker must have authoritatively triggered a real boost via stepBumperEntity
+  // and must not have already consumed lag-comp for that boost
+  const boostWindowValid =
+    attackerNow.lastBoostTick >= 0 &&
+    currentState.tick - attackerNow.lastBoostTick <= 15;
+  if (!boostWindowValid) {
+    return { accepted: false, reason: 'NO_RECENT_BOOST' };
+  }
+  if (attackerNow.lastLagCompBoostTick === attackerNow.lastBoostTick) {
+    return { accepted: false, reason: 'BOOST_ALREADY_COMPENSATED' };
   }
 
   // Determine dash direction vector
@@ -515,6 +511,7 @@ export function validateAndApplyBumpersDash({
       targetNow.shieldExpand = 16;
       attackerNow.shieldExpand = 16;
       attackerNow.lastLagCompTick = currentState.tick;
+      attackerNow.lastLagCompBoostTick = attackerNow.lastBoostTick;
 
       return {
         accepted: true,

@@ -1,11 +1,14 @@
 /**
  * Small-Box Arena // Automated End-to-End Architecture & Protocol Verification Suite
  * Validates:
- *  1. Shared Deterministic Physics, Client-Side Prediction & Server Reconciliation
+ *  1. Shared Deterministic Physics, Monotonic Prediction Seq, Reconciliation & Stale WebRTC Snapshot Guard
  *  2. Remote Entity Interpolation (50-100 ms Hermite ring buffer)
- *  3. Server-Side Lag Compensation (200-250 ms State Rewind) in Sumo Bumpers & Symmetry Clash
+ *  3. Real BumpersSession Dash Ordering, Hold-Key Anti-Cheat & Symmetry Clash Hitbox/Draw Verification
  *  4. Live WebSocket (TCP) Site: JOIN_ROOM -> ROOM_STATE -> 60 Hz CLIENT_INPUT / SERVER_SNAPSHOT / PING-PONG
  *  5. Live WebRTC DataChannel (UDP Unordered/Unreliable) Site: SDP/ICE Signaling + UDP Game Traffic
+ *  6. Lobby Color Selection, Host-Only Start & Spectator Overflow Unlock
+ *  7. Regression Suite: Round/Restart Monotonic Input Control, Mid-Match Spectator matchId Stability,
+ *     Crash-Proof Input/Prototype Validation, Oversized Payload Protection & GameLoop Clock-Drift Immunity
  */
 
 import assert from 'node:assert/strict';
@@ -13,6 +16,7 @@ import WebSocket from 'ws';
 import nodeDataChannel from 'node-datachannel';
 import { INPUT_BITS } from '../shared/constants.js';
 import {
+  buildActionEventPacket,
   buildClientInputPacket,
   buildJoinRoomPacket,
   buildPingPacket,
@@ -23,19 +27,23 @@ import {
   createBumperEntity,
   createBumpersState,
   stepBumperEntity,
-  stepBumpersWorld,
-  validateAndApplyBumpersDash
+  stepBumpersWorld
 } from '../shared/physics/bumpersPhysics.js';
 import {
   createSymmetryState,
-  stepSymmetryWorld,
-  validateAndApplySymmetryShot
+  stepSymmetryWorld
 } from '../shared/physics/symmetryPhysics.js';
-import { LagCompensator } from '../server/lagCompensator.js';
+import { BumpersSession } from '../server/sessions/bumpersSession.js';
+import { SymmetrySession } from '../server/sessions/symmetrySession.js';
+import { ArcadeSession } from '../server/sessions/arcadeSession.js';
+import { AuthoritativeGameLoop } from '../server/gameLoop.js';
+import { MAX_WS_PAYLOAD_BYTES } from '../server/transports/transportInterface.js';
 import { createSmallBoxServer } from '../server/index.js';
 import { ClientPredictor } from '../public/js/net/predictor.js';
 import { EntityInterpolator } from '../public/js/net/interpolator.js';
 import { diagnostics } from '../public/js/net/diagnostics.js';
+import SumoBumpersClient from '../public/js/games/sumoBumpersClient.js';
+import SymmetryClashClient from '../public/js/games/symmetryClashClient.js';
 
 const { PeerConnection } = nodeDataChannel;
 
@@ -43,13 +51,37 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function testPredictionAndReconciliation() {
-  console.log('▶ [1/5] Testing Deterministic Prediction & Server Reconciliation...');
+function createMockCanvas() {
+  return {
+    style: {},
+    getContext: () => ({}),
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 500 }),
+    addEventListener: () => {},
+    removeEventListener: () => {}
+  };
+}
+
+function createMockInput() {
+  return {
+    lastInputEventPerfMs: 0,
+    sampleOnlineMask: () => 0
+  };
+}
+
+async function testPredictionReconciliationAndStaleSnapshots() {
+  console.log('▶ [1/7] Testing Deterministic Prediction, Monotonic Seq & Stale WebRTC Snapshot Guard...');
   diagnostics.resetSessionMetrics();
+
+  const sharedSeq = {
+    value: 0,
+    next() {
+      return ++this.value;
+    }
+  };
 
   const serverState = createBumpersState(['p1', 'p2'], {});
   const clientLocal = createBumperEntity('p1', serverState.entities.p1.x, serverState.entities.p1.y, {});
-  const predictor = new ClientPredictor();
+  const predictor = new ClientPredictor(sharedSeq);
 
   // Predict 10 ticks moving right + up
   const mask = INPUT_BITS.RIGHT | INPUT_BITS.UP;
@@ -58,6 +90,7 @@ async function testPredictionAndReconciliation() {
       stepBumperEntity(ent, m, {}, t, null)
     );
   }
+  assert.equal(predictor.seq, 10);
 
   // Server processes first 6 ticks identically
   for (let i = 0; i < 6; i++) {
@@ -95,12 +128,27 @@ async function testPredictionAndReconciliation() {
   assert.ok(Math.abs(clientLocal.x - preReconcileX) < 0.05, 'Deterministic replay should match prediction');
   assert.equal(diagnostics.totalSnaps, 0, 'No snap should occur when prediction matches server');
 
-  // Now simulate unexpected external knockback on server and verify reconciliation snap + replay
+  // Verify reset() clears unacked history WITHOUT resetting monotonic seq
+  predictor.reset();
+  assert.equal(predictor.history.length, 0, 'reset() must clear prediction history');
+  const postReset = predictor.recordAndPredict(clientLocal, mask, 0, (ent, m, _a, t) =>
+    stepBumperEntity(ent, m, {}, t, null)
+  );
+  assert.equal(postReset.seq, 11, 'seq MUST remain strictly monotonic after predictor.reset()');
+
+  // Re-test external knockback snap counter with fresh predictor
+  const predictor2 = new ClientPredictor(sharedSeq);
+  const local2 = createBumperEntity('p1', serverState.entities.p1.x, serverState.entities.p1.y, {});
+  const r1 = predictor2.recordAndPredict(local2, mask, 0, (ent, m, _a, t) =>
+    stepBumperEntity(ent, m, {}, t, null)
+  );
+  assert.equal(r1.seq, 12, 'New ClientPredictor sharing seqCounter must continue monotonically');
+
   authSnapAt6.x -= 25;
-  predictor.reconcile(
-    clientLocal,
+  predictor2.reconcile(
+    local2,
     authSnapAt6,
-    6,
+    r1.seq,
     (dst, src) => {
       dst.x = src.x;
       dst.y = src.y;
@@ -110,11 +158,61 @@ async function testPredictionAndReconciliation() {
     (ent, m, _a, t) => stepBumperEntity(ent, m, {}, t, null)
   );
   assert.equal(diagnostics.totalSnaps, 1, 'External collision impulse must increment reconciliation snap counter');
-  console.log('  ✔ Deterministic prediction, rollback-replay & snap metric verified.');
+
+  // Verify out-of-order stale WebRTC snapshots do NOT roll back local state or inflate snaps/min
+  diagnostics.resetSessionMetrics();
+  const bumperClient = new SumoBumpersClient(createMockCanvas(), createMockInput(), () => {}, {
+    localSlot: 'p1',
+    activeSlots: ['p1', 'p2'],
+    seqCounter: sharedSeq
+  });
+
+  bumperClient.onServerSnapshot({
+    tick: 50,
+    serverTime: 1000,
+    ack: { p1: 12 },
+    entities: [
+      { id: 'p1', x: 350, y: 250, vx: 4, vy: 0, r: 22, bg: 100, bs: 0, bt: 0, sh: 0, el: 0 },
+      { id: 'p2', x: 540, y: 250, vx: 0, vy: 0, r: 22, bg: 100, bs: 0, bt: 0, sh: 0, el: 0 }
+    ],
+    arena: { ringRadius: 230, scores: { p1: 0, p2: 0 } },
+    events: []
+  });
+  const xAtTick50 = bumperClient.localEntity.x;
+  const snapsAtTick50 = diagnostics.totalSnaps;
+
+  // Now deliver a stale reordered UDP snapshot from tick 47 (far behind p1)
+  bumperClient.onServerSnapshot({
+    tick: 47,
+    serverTime: 950,
+    ack: { p1: 9 },
+    entities: [
+      { id: 'p1', x: 260, y: 250, vx: 0, vy: 0, r: 22, bg: 100, bs: 0, bt: 0, sh: 0, el: 0 },
+      { id: 'p2', x: 535, y: 250, vx: 0, vy: 0, r: 22, bg: 100, bs: 0, bt: 0, sh: 0, el: 0 }
+    ],
+    arena: { ringRadius: 230, scores: { p1: 0, p2: 0 } },
+    events: []
+  });
+
+  assert.equal(bumperClient.lastAuthTick, 50, 'lastAuthTick must NOT move backwards on stale snapshot');
+  assert.equal(bumperClient.localEntity.x, xAtTick50, 'Stale UDP snapshot must NOT move localEntity backwards');
+  assert.equal(diagnostics.totalSnaps, snapsAtTick50, 'Stale UDP snapshot must NOT inflate snaps/min');
+  assert.equal(
+    bumperClient.interpolator.buffer.length,
+    2,
+    'Mildly reordered UDP snapshot should still populate interpolation history cleanly'
+  );
+
+  // Verify diagnostics.observeSnapshotTime also ignores older ticks
+  diagnostics.observeSnapshotTime(1000, 50);
+  diagnostics.observeSnapshotTime(950, 47);
+  assert.equal(diagnostics.serverTick, 50, 'diagnostics.serverTick must stay monotonic');
+
+  console.log('  ✔ Monotonic prediction seq, rollback-replay & stale WebRTC snapshot guard verified.');
 }
 
 async function testEntityInterpolation() {
-  console.log('▶ [2/5] Testing 50-100 ms Hermite Entity Interpolation...');
+  console.log('▶ [2/7] Testing 50-100 ms Hermite Entity Interpolation...');
   const interp = new EntityInterpolator(75);
   interp.pushSnapshot({
     tick: 10,
@@ -134,42 +232,122 @@ async function testEntityInterpolation() {
   console.log('  ✔ Hermite remote entity interpolation verified.');
 }
 
-async function testLagCompensationBothGames() {
-  console.log('▶ [3/5] Testing 200-250 ms Server-Side Lag Compensation (Sumo Bumpers & Symmetry Clash)...');
+async function testBumpersDashAntiCheatAndSymmetryClash() {
+  console.log('▶ [3/7] Testing Real BumpersSession Dash Ordering, Hold-Key Anti-Cheat & Symmetry Clash...');
 
-  // A) Sumo Bumpers Dash Rewind
-  const bumpers = createBumpersState(['p1', 'p2'], {});
-  const lagComp = new LagCompensator();
+  // A) Real BumpersSession Dash: ACTION_EVENT arrives BEFORE matching CLIENT_INPUT (worst-case race!)
+  const session = new BumpersSession(['p1', 'p2'], {});
+  session.state.entities.p1.x = 260;
+  session.state.entities.p1.y = 250;
+  session.state.entities.p2.x = 310;
+  session.state.entities.p2.y = 250;
 
-  // At t = 100 ms (attacker's viewTime), p2 was right in front of p1's dash (x = 310, y = 250)
-  bumpers.entities.p1.x = 260;
-  bumpers.entities.p1.y = 250;
-  bumpers.entities.p2.x = 310;
-  bumpers.entities.p2.y = 250;
-  lagComp.record(6, 100, bumpers.entities);
+  // Step ticks 1..6 to populate LagCompensator history while P2 is directly in front of P1
+  for (let t = 1; t <= 6; t++) {
+    session.step(t * 16.6667);
+  }
+  const viewTimeWhenInFront = 6 * 16.6667; // ~100 ms
 
-  // By t = 250 ms (150 ms latency later on server), p2 moved away to y = 390 (out of current reach!)
-  bumpers.tick = 15;
-  bumpers.entities.p2.x = 310;
-  bumpers.entities.p2.y = 390;
-  bumpers.entities.p1.isBoosting = true;
-  lagComp.record(15, 250, bumpers.entities);
+  // By t = 250 ms (150 ms latency later), P2 moved far away (y = 390) out of direct collision range
+  session.state.entities.p2.x = 310;
+  session.state.entities.p2.y = 390;
+  for (let t = 7; t <= 14; t++) {
+    session.step(t * 16.6667);
+  }
 
-  const rewound = lagComp.getRewoundEntities(100, 250);
-  const dashRes = validateAndApplyBumpersDash({
-    currentState: bumpers,
-    rewoundEntities: rewound,
-    attackerSlot: 'p1',
-    targetId: 'p2',
-    dirX: 1,
-    dirY: 0
-  });
+  // Send ACTION_EVENT FIRST (simulating race where ACTION_EVENT arrives before CLIENT_INPUT seq=20)
+  const dashSeq = 20;
+  session.handleActionEvent(
+    'p1',
+    buildActionEventPacket({
+      action: 'dash',
+      seq: dashSeq,
+      targetId: 'p2',
+      viewTime: viewTimeWhenInFront,
+      dirX: 1,
+      dirY: 0
+    }),
+    15 * 16.6667
+  );
 
-  assert.equal(dashRes.accepted, true, 'Lag-compensated Sumo Bumpers dash must hit rewound target');
-  assert.ok(bumpers.entities.p2.vx > 5, 'Target must receive authoritative knockback velocity');
+  // Tick 15 runs BEFORE seq=20 arrives -> dash event MUST wait, energy untouched, no bogus impulse
+  session.step(15 * 16.6667);
+  assert.equal(session.lagCompensator.stats.acceptedHits, 0, 'ACTION_EVENT must wait for matching seq CLIENT_INPUT');
+  assert.equal(session.state.entities.p1.boostGauge, 100, 'Energy must NOT be deducted prematurely');
 
-  // B) Symmetry Clash Live-Hitbox Kill + Fast Knockback Animation + Dodge/Miss Verification
-  // Case 1: Stationary target gets hit on live hitbox -> fast knockback (~100ms / 6 ticks) -> dies!
+  // Now CLIENT_INPUT seq=20 arrives with RIGHT | ACTION
+  session.enqueueClientInput(
+    'p1',
+    buildClientInputPacket(dashSeq, 16, 16 * 16.6667, [
+      { seq: dashSeq, tick: 16, mask: INPUT_BITS.RIGHT | INPUT_BITS.ACTION, aim: 0 }
+    ])
+  );
+  const dashSnap = session.step(16 * 16.6667);
+
+  // Verify authoritative dash physics AND lag-compensated target impulse both fired cleanly ONCE
+  assert.equal(dashSnap.ack.p1, dashSeq);
+  assert.ok(
+    session.state.entities.p1.boostGauge > 60 && session.state.entities.p1.boostGauge < 70,
+    `Boost energy must be spent ONCE (~65 remaining), got ${session.state.entities.p1.boostGauge}`
+  );
+  assert.ok(
+    session.state.entities.p1.vx > 4.0,
+    `Attacker must receive real forward boost velocity (got vx=${session.state.entities.p1.vx})`
+  );
+  assert.equal(session.lagCompensator.stats.acceptedHits, 1, 'Lag-compensated dash hit must be accepted once');
+  assert.ok(
+    session.state.entities.p2.vx > 5.0,
+    `Rewound target must receive authoritative knockback velocity (got vx=${session.state.entities.p2.vx})`
+  );
+  assert.ok(
+    dashSnap.events.some((e) => e.kind === 'lagCompDashHit'),
+    'Snapshot must emit lagCompDashHit event'
+  );
+
+  // Anti-cheat check: malicious client holds ACTION=1 across 22 ticks without releasing (no new boost spent)
+  // and fires a second forged ACTION_EVENT after cooldown expires -> MUST BE REJECTED!
+  session.state.entities.p2.vx = 0;
+  session.state.entities.p2.vy = 0;
+  for (let i = 1; i <= 22; i++) {
+    const s = dashSeq + i;
+    session.enqueueClientInput(
+      'p1',
+      buildClientInputPacket(s, 16 + i, (16 + i) * 16.6667, [
+        { seq: s, tick: 16 + i, mask: INPUT_BITS.RIGHT | INPUT_BITS.ACTION, aim: 0 }
+      ])
+    );
+    session.step((16 + i) * 16.6667);
+  }
+  const gaugeBeforeCheat = session.state.entities.p1.boostGauge;
+  session.handleActionEvent(
+    'p1',
+    buildActionEventPacket({
+      action: 'dash',
+      seq: dashSeq + 22,
+      targetId: 'p2',
+      viewTime: viewTimeWhenInFront,
+      dirX: 1,
+      dirY: 0
+    }),
+    39 * 16.6667
+  );
+  session.step(39 * 16.6667);
+  assert.equal(
+    session.lagCompensator.stats.acceptedHits,
+    1,
+    'Holding dash key without paying boost energy must NEVER grant extra lag-comp hits'
+  );
+  assert.ok(session.lagCompensator.stats.rejectedHits >= 1, 'Forged hold-key dash must be rejected');
+  assert.ok(
+    Math.abs(session.state.entities.p2.vx) < 0.01,
+    'Rejected forged dash must NOT impart velocity to target'
+  );
+  assert.ok(
+    session.state.entities.p1.boostGauge >= gaugeBeforeCheat,
+    'Rejected forged dash must NOT deduct energy silently'
+  );
+
+  // B) Symmetry Clash Live-Hitbox Kill + Fast Knockback Animation + Dodge/Miss + Draw Banner
   const symHit = createSymmetryState(['p1', 'p2', 'p3'], {});
   const aimAtP2 = Math.atan2(
     symHit.entities.p2.y - symHit.entities.p1.y,
@@ -210,7 +388,6 @@ async function testLagCompensationBothGames() {
   let boltPassedOldPos = false;
   let phantomHit = false;
   for (let t = 1; t <= 60; t++) {
-    // P2 dodges clockwise along the hexagon while the bolt travels
     const evs = stepSymmetryWorld(symDodge, { p2: { mask: INPUT_BITS.RIGHT } });
     if (evs.some((e) => e.kind === 'projectileHit' || e.kind === 'eliminated')) {
       phantomHit = true;
@@ -225,11 +402,39 @@ async function testLagCompensationBothGames() {
   assert.equal(phantomHit, false, 'Bolt must NEVER hit P2 at old position after P2 moved away');
   assert.equal(symDodge.entities.p2.dead, false, 'Dodging player must stay alive');
   assert.equal(symDodge.entities.p2.lives, 3, 'Dodging player must keep all 3 lives');
-  console.log('  ✔ Sumo Bumpers rewind & Symmetry Clash live-hitbox kill + dodge verification passed.');
+
+  // Case 3: Symmetry Clash draw must pass 'draw' directly (never map to 'p1' / "Blue Wins!")
+  const prevWindow = globalThis.window;
+  globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+  try {
+    let reportedWinner = null;
+    const symClient = new SymmetryClashClient(
+      createMockCanvas(),
+      createMockInput(),
+      (winner) => {
+        reportedWinner = winner;
+      },
+      { localSlot: 'p1', activeSlots: ['p1', 'p2'] }
+    );
+    symClient.onServerSnapshot({
+      tick: 120,
+      serverTime: 2000,
+      ack: { p1: 1 },
+      entities: [],
+      arena: { gameKey: 'symmetryclash', platformR: 150, projectiles: [], scores: { p1: 0, p2: 0 }, winner: 'draw' },
+      events: []
+    });
+    assert.equal(reportedWinner, 'draw', 'Symmetry Clash draw must report "draw", never "p1"');
+    symClient.cleanup();
+  } finally {
+    globalThis.window = prevWindow;
+  }
+
+  console.log('  ✔ BumpersSession dash sync, hold-key anti-cheat, Symmetry hitbox/dodge & draw banner verified.');
 }
 
 async function testLiveWebSocketSite() {
-  console.log('▶ [4/5] Testing Live WebSocket (TCP) Authoritative Site at 60 Hz...');
+  console.log('▶ [4/7] Testing Live WebSocket (TCP) Authoritative Site at 60 Hz...');
   const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
   const port = await server.start();
 
@@ -385,7 +590,7 @@ async function connectWebRtcPeerClient(port, joinPacket) {
 }
 
 async function testLiveWebRtcSite() {
-  console.log('▶ [5/5] Testing Live WebRTC DataChannel (UDP Unordered/Unreliable) Site at 60 Hz...');
+  console.log('▶ [5/7] Testing Live WebRTC DataChannel (UDP Unordered/Unreliable) Site at 60 Hz...');
   const server = createSmallBoxServer({ transportMode: 'webrtc', port: 0 });
   const port = await server.start();
 
@@ -432,34 +637,34 @@ async function testLiveWebRtcSite() {
   }
 }
 
+async function connectTestWsClient(port) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  await new Promise((r) => ws.once('open', r));
+  const inbox = [];
+  ws.on('message', (raw) => inbox.push(JSON.parse(raw.toString())));
+  const waitFor = (pred, timeoutMs = 2000) =>
+    new Promise((resolve, reject) => {
+      const start = Date.now();
+      const poll = () => {
+        const idx = inbox.findIndex(pred);
+        if (idx !== -1) return resolve(inbox.splice(idx, 1)[0]);
+        if (Date.now() - start > timeoutMs) return reject(new Error('Timed out waiting for packet'));
+        setTimeout(poll, 10);
+      };
+      poll();
+    });
+  return { ws, inbox, waitFor };
+}
+
 async function testLobbyColorSelectionHostLockAndSpectatorOverflow() {
-  console.log('▶ [6/6] Testing Color Selection, Host-Only Start & 3-Player Spectator Unlock (2P Showdown)...');
+  console.log('▶ [6/7] Testing Color Selection, Host-Only Start & 3-Player Spectator Unlock (2P Showdown)...');
   const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
   const port = await server.start();
 
   try {
-    const connectClient = async () => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-      await new Promise((r) => ws.once('open', r));
-      const inbox = [];
-      ws.on('message', (raw) => inbox.push(JSON.parse(raw.toString())));
-      const waitFor = (pred, timeoutMs = 2000) =>
-        new Promise((resolve, reject) => {
-          const start = Date.now();
-          const poll = () => {
-            const idx = inbox.findIndex(pred);
-            if (idx !== -1) return resolve(inbox.splice(idx, 1)[0]);
-            if (Date.now() - start > timeoutMs) return reject(new Error('Timed out waiting for packet'));
-            setTimeout(poll, 10);
-          };
-          poll();
-        });
-      return { ws, inbox, waitFor };
-    };
-
-    const c1 = await connectClient();
-    const c2 = await connectClient();
-    const c3 = await connectClient();
+    const c1 = await connectTestWsClient(port);
+    const c2 = await connectTestWsClient(port);
+    const c3 = await connectTestWsClient(port);
 
     // Host creates lobby -> Blue (p1)
     c1.ws.send(JSON.stringify(buildJoinRoomPacket('', true)));
@@ -534,18 +739,167 @@ async function testLobbyColorSelectionHostLockAndSpectatorOverflow() {
   }
 }
 
+async function testSessionLifecycleCrashProofingAndClockSync() {
+  console.log('▶ [7/7] Testing Restart/RoundReset Input Control, Mid-Match matchId, Crash-Proofing & Clock Sync...');
+
+  // 1) Verify monotonic tick preservation across restartMatch() in all 3 session classes
+  const symSess = new SymmetrySession(['p1', 'p2'], {});
+  for (let i = 0; i < 10; i++) symSess.step(i * 16.67);
+  const symTickBefore = symSess.state.tick;
+  symSess.restartMatch();
+  const symSnapAfter = symSess.step(200);
+  assert.ok(symSnapAfter.tick > symTickBefore, 'SymmetrySession tick must stay monotonic after restartMatch');
+
+  const arcSess = new ArcadeSession('showdown', ['p1', 'p2'], {});
+  for (let i = 0; i < 10; i++) arcSess.step(i * 16.67);
+  const arcTickBefore = arcSess.state.tick;
+  arcSess.restartMatch();
+  const arcSnapAfter = arcSess.step(200);
+  assert.ok(arcSnapAfter.tick > arcTickBefore, 'ArcadeSession tick must stay monotonic after restartMatch');
+
+  // 2) Verify BumpersSession roundReset keeps accepting monotonic seq inputs immediately
+  const bumpSess = new BumpersSession(['p1', 'p2'], {});
+  bumpSess.enqueueClientInput('p1', buildClientInputPacket(25, 1, 16, [{ seq: 25, tick: 1, mask: INPUT_BITS.RIGHT, aim: 0 }]));
+  let snap = bumpSess.step(16);
+  assert.equal(snap.ack.p1, 25);
+
+  // Force ring-out and advance through roundReset
+  bumpSess.state.entities.p2.x = 9999;
+  let sawRoundReset = false;
+  for (let t = 2; t <= 120; t++) {
+    snap = bumpSess.step(t * 16.67);
+    if (Array.isArray(snap.events) && snap.events.some((e) => e.kind === 'roundReset')) {
+      sawRoundReset = true;
+      break;
+    }
+  }
+  assert.equal(sawRoundReset, true, 'BumpersSession must emit roundReset after elimination');
+
+  // Send next monotonic seq (26) immediately after roundReset -> must be accepted right away!
+  bumpSess.enqueueClientInput('p1', buildClientInputPacket(26, 2, 2100, [{ seq: 26, tick: 2, mask: INPUT_BITS.LEFT, aim: 0 }]));
+  snap = bumpSess.step(2100);
+  assert.equal(snap.ack.p1, 26, 'Post-roundReset monotonic seq must be acknowledged immediately');
+  assert.ok(bumpSess.state.entities.p1.vx < 0, 'Player must regain immediate control after roundReset');
+
+  // 3) Verify AuthoritativeGameLoop stays aligned to real nowMs() after a >250ms stall
+  let lastTickServerTime = 0;
+  const loop = new AuthoritativeGameLoop((serverTime) => {
+    lastTickServerTime = serverTime;
+  });
+  loop.start();
+  await sleep(60);
+  // Simulate a 400ms event-loop freeze by rolling startOrigin back 400ms (real clock jumped +400ms)
+  loop.startOrigin -= 400;
+  await sleep(60);
+  const realNow = loop.nowMs();
+  loop.stop();
+  const clockDriftMs = Math.abs(realNow - lastTickServerTime);
+  assert.ok(
+    clockDriftMs < 40,
+    `GameLoop tickServerTime must stay synced with nowMs() after >250ms stall (drift=${clockDriftMs.toFixed(1)}ms)`
+  );
+
+  // 4) Live WS Server: matchId stability on mid-match spectator join/leave, RESTART_MATCH seq, & crash-proofing
+  const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
+  const port = await server.start();
+
+  try {
+    const c1 = await connectTestWsClient(port);
+    const c2 = await connectTestWsClient(port);
+
+    c1.ws.send(JSON.stringify(buildJoinRoomPacket('', true)));
+    const s1 = await c1.waitFor((p) => p.type === PACKET_TYPES.ROOM_STATE);
+    c2.ws.send(JSON.stringify(buildJoinRoomPacket(s1.roomCode, false)));
+    await c2.waitFor((p) => p.type === PACKET_TYPES.ROOM_STATE);
+    // Drain c1's lobby ROOM_STATE broadcast from c2 joining so inbox is clean
+    await c1.waitFor((p) => p.type === PACKET_TYPES.ROOM_STATE && (p.members || []).length === 2);
+
+    // Malicious START_MATCH with prototype keys ("constructor" / "__proto__") MUST NOT crash server
+    c1.ws.send(JSON.stringify({ type: PACKET_TYPES.ROOM_ACTION, action: 'START_MATCH', gameKey: 'constructor' }));
+    const matchFromBadKey = await c1.waitFor((p) => p.type === PACKET_TYPES.ROOM_STATE && p.activeGame === 'bumpers');
+    assert.equal(matchFromBadKey.activeGame, 'bumpers', 'Invalid/prototype gameKey must fall back safely without crash');
+    const firstMatchId = matchFromBadKey.matchId;
+    assert.ok(firstMatchId >= 1, 'ROOM_STATE must carry positive matchId');
+
+    // Malicious CLIENT_INPUT with [null, 42, "bad", {}] MUST NOT crash server
+    c1.ws.send(JSON.stringify({ type: PACKET_TYPES.CLIENT_INPUT, inputs: [null, 42, 'bad', {}, { seq: NaN }] }));
+
+    // Send valid monotonic seq=50 before restart
+    c1.ws.send(
+      JSON.stringify(
+        buildClientInputPacket(50, 1, 100, [{ seq: 50, tick: 1, mask: INPUT_BITS.RIGHT, aim: 0 }])
+      )
+    );
+    const preRestartSnap = await c1.waitFor((p) => p.type === PACKET_TYPES.SERVER_SNAPSHOT && p.ack?.p1 === 50);
+    assert.equal(preRestartSnap.ack.p1, 50);
+
+    // Mid-match 3rd client joins as Spectator and disconnects -> matchId MUST remain identical!
+    const c3 = await connectTestWsClient(port);
+    c3.ws.send(JSON.stringify(buildJoinRoomPacket(s1.roomCode, false)));
+    const specJoinRoom = await c1.waitFor(
+      (p) => p.type === PACKET_TYPES.ROOM_STATE && (p.members || []).length === 3
+    );
+    assert.equal(specJoinRoom.matchId, firstMatchId, 'Mid-match spectator join must NOT change matchId');
+    assert.equal(specJoinRoom.activeGame, 'bumpers');
+
+    c3.ws.close();
+    const specLeaveRoom = await c1.waitFor(
+      (p) => p.type === PACKET_TYPES.ROOM_STATE && (p.members || []).length === 2
+    );
+    assert.equal(specLeaveRoom.matchId, firstMatchId, 'Mid-match spectator leave must NOT change matchId');
+
+    // Host triggers RESTART_MATCH -> matchId MUST increment, and monotonic seq=51 must be accepted immediately
+    c1.ws.send(JSON.stringify({ type: PACKET_TYPES.ROOM_ACTION, action: 'RESTART_MATCH' }));
+    const restartedRoom = await c1.waitFor(
+      (p) => p.type === PACKET_TYPES.ROOM_STATE && p.matchId === firstMatchId + 1
+    );
+    assert.equal(restartedRoom.matchId, firstMatchId + 1, 'RESTART_MATCH must increment matchId');
+
+    c1.ws.send(
+      JSON.stringify(
+        buildClientInputPacket(51, 2, 200, [{ seq: 51, tick: 2, mask: INPUT_BITS.LEFT, aim: 0 }])
+      )
+    );
+    const postRestartSnap = await c1.waitFor((p) => p.type === PACKET_TYPES.SERVER_SNAPSHOT && p.ack?.p1 === 51);
+    assert.equal(postRestartSnap.ack.p1, 51, 'Monotonic seq=51 must be accepted immediately after RESTART_MATCH');
+
+    // Oversized WebSocket payload (> MAX_WS_PAYLOAD_BYTES) must close offending client without affecting room
+    const abuser = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await new Promise((r) => abuser.once('open', r));
+    const abuserClosedPromise = new Promise((resolve) => {
+      abuser.once('close', (code) => resolve(code));
+      abuser.once('error', () => resolve(-1));
+    });
+    abuser.send('X'.repeat(MAX_WS_PAYLOAD_BYTES + 2048));
+    const closeCode = await abuserClosedPromise;
+    assert.ok(closeCode !== 1000, `Oversized WS payload must be rejected by server (code=${closeCode})`);
+
+    // Verify server is still healthy and responsive to PING after all fault injections
+    c1.ws.send(JSON.stringify(buildPingPacket(999)));
+    const pong = await c1.waitFor((p) => p.type === PACKET_TYPES.PONG && p.sendTime === 999);
+    assert.equal(pong.sendTime, 999, 'Server must stay alive and respond to PING after malformed packets');
+
+    c1.ws.close();
+    c2.ws.close();
+    console.log('  ✔ Restart/roundReset seq, mid-match matchId, crash-proofing, payload cap & clock sync verified.');
+  } finally {
+    await server.stop();
+  }
+}
+
 async function main() {
   console.log('==============================================================');
   console.log('  SMALL-BOX ARENA // AUTOMATED VERIFICATION SUITE');
   console.log('==============================================================');
-  await testPredictionAndReconciliation();
+  await testPredictionReconciliationAndStaleSnapshots();
   await testEntityInterpolation();
-  await testLagCompensationBothGames();
+  await testBumpersDashAntiCheatAndSymmetryClash();
   await testLiveWebSocketSite();
   await testLiveWebRtcSite();
   await testLobbyColorSelectionHostLockAndSpectatorOverflow();
+  await testSessionLifecycleCrashProofingAndClockSync();
   console.log('==============================================================');
-  console.log('  ALL 6 ARCHITECTURAL & PROTOCOL TESTS PASSED SUCCESSFULLY!   ');
+  console.log('  ALL 7 ARCHITECTURAL & REGRESSION TESTS PASSED SUCCESSFULLY! ');
   console.log('==============================================================');
   process.exit(0);
 }

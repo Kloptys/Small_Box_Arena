@@ -1,7 +1,7 @@
 {
   "name": "small-box-arena",
   "version": "2.0.0",
-  "description": "Small-Box Arena — Real-Time Multiplayer Action Game Platform (Dual Transport: WebSocket TCP & WebRTC UDP DataChannel)",
+  "description": "Small-Box Arena — Real-Time Networked Action Game Platform with Authoritative Synchronization, Lag Compensation, and Dual Transport Layer (WebSocket vs. WebRTC DataChannel)",
   "type": "module",
   "main": "server/index.js",
   "engines": {

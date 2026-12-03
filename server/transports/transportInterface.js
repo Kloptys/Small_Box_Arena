@@ -1,7 +1,12 @@
 /**
  * Small-Box Arena // Server Transport Layer Common Interface (PDF Section 3.3)
- * Ensures both WebSocket (TCP) and WebRTC DataChannel (UDP) sites share identical server logic.
+ * Ensures both WebSocket (TCP) and WebRTC DataChannel (UDP) sites share identical server logic
+ * with consistent payload-size and message-rate protection.
  */
+
+export const MAX_WS_PAYLOAD_BYTES = 16 * 1024; // 16 KB (SDP offers/answers < 5 KB, game packets < 1 KB)
+export const MAX_INCOMING_PKTS_PER_SEC = 240;  // 60 Hz inputs + actions + ping ≈ 65 pps; 240 gives safe burst margin
+export const ABUSE_DISCONNECT_PKTS_PER_SEC = 600;
 
 export class ServerClientConnection {
   constructor(id, ws, transportMode) {
@@ -16,11 +21,35 @@ export class ServerClientConnection {
     this.bytesReceived = 0;
     this.packetsSent = 0;
     this.packetsReceived = 0;
+
+    // Per-connection sliding 1-second rate window
+    this._rateWindowStartMs = performance.now();
+    this._rateWindowCount = 0;
   }
 
   /**
-   * Sends room/signaling control packets (always over WebSocket on both sites).
+   * Checks per-connection incoming packet rate.
+   * Returns 'allow', 'drop', or 'disconnect'.
    */
+  checkIncomingRate(byteLen) {
+    if (byteLen > MAX_WS_PAYLOAD_BYTES) {
+      return 'disconnect';
+    }
+    const now = performance.now();
+    if (now - this._rateWindowStartMs >= 1000) {
+      this._rateWindowStartMs = now;
+      this._rateWindowCount = 0;
+    }
+    this._rateWindowCount++;
+    if (this._rateWindowCount > ABUSE_DISCONNECT_PKTS_PER_SEC) {
+      return 'disconnect';
+    }
+    if (this._rateWindowCount > MAX_INCOMING_PKTS_PER_SEC) {
+      return 'drop';
+    }
+    return 'allow';
+  }
+
   sendControl(packetObj) {
     if (!this.ws || this.ws.readyState !== 1) return false;
     const raw = JSON.stringify(packetObj);
@@ -30,29 +59,16 @@ export class ServerClientConnection {
     return true;
   }
 
-  /**
-   * Sends real-time game packets (CLIENT_INPUT acks, SERVER_SNAPSHOT, PONG).
-   * Overridden by WebRTC transport to transmit strictly over unordered/unreliable DataChannel.
-   */
   sendGame(packetObj) {
     return this.sendControl(packetObj);
   }
 
-  /**
-   * Prepares transport-specific room negotiation payload (undefined on WS, SDP offer on WebRTC).
-   */
   async prepareRoomOffer() {
     return undefined;
   }
 
-  /**
-   * Called immediately after ROOM_STATE has been sent so queued trickle ICE candidates can flush.
-   */
   onRoomStateSent() {}
 
-  /**
-   * Processes incoming RTC_SIGNAL packet (no-op on WS site).
-   */
   handleRtcSignal(_packet) {}
 
   isGameChannelReady() {

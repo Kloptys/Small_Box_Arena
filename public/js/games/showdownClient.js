@@ -39,8 +39,9 @@ export default class ShowdownClient {
     this.mods = options.mods || {};
 
     this.particles = new ParticleSystem();
-    this.predictor = new ClientPredictor();
+    this.predictor = new ClientPredictor(options.seqCounter || null);
     this.interpolator = new EntityInterpolator();
+    this.lastAuthTick = -1;
 
     this.paused = false;
     this.winner = null;
@@ -65,7 +66,14 @@ export default class ShowdownClient {
   }
 
   onServerSnapshot(packet) {
-    this.interpolator.pushSnapshot(packet);
+    if (!packet || typeof packet.tick !== 'number') return;
+    // Allow mildly reordered UDP snapshots into the interpolation buffer,
+    // but NEVER apply stale ticks to local prediction/reconciliation, arena state, or events.
+    if (this.lastAuthTick < 0 || this.lastAuthTick - packet.tick <= 20) {
+      this.interpolator.pushSnapshot(packet);
+    }
+    if (packet.tick <= this.lastAuthTick) return;
+    this.lastAuthTick = packet.tick;
 
     if (packet.arena) {
       if (packet.arena.puck) {

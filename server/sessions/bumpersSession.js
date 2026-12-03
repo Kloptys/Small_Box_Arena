@@ -1,5 +1,7 @@
 /**
  * Small-Box Arena // Authoritative Server Session for Tier 1: Sumo Bumpers
+ * Defers ACTION_EVENT dash validation until the corresponding CLIENT_INPUT `seq` has executed
+ * in the 60 Hz physics step so boost energy and forward velocity are always applied authoritatively.
  */
 
 import { buildServerSnapshotPacket } from '../../shared/protocol.js';
@@ -23,72 +25,73 @@ export class BumpersSession {
     this.lastQueuedSeq = {};
     this.ackSeq = {};
     this.heldInput = {};
-    this.pendingEvents = [];
+    this.pendingDashEvents = {};
 
     for (const slot of activeSlots) {
       this.inputQueues[slot] = [];
       this.lastQueuedSeq[slot] = 0;
       this.ackSeq[slot] = 0;
       this.heldInput[slot] = { mask: 0, aim: 0 };
+      this.pendingDashEvents[slot] = [];
     }
   }
 
   enqueueClientInput(slot, packet) {
-    if (!this.inputQueues[slot] || !Array.isArray(packet.inputs)) return;
+    if (!packet || !this.inputQueues[slot] || !Array.isArray(packet.inputs)) return;
 
-    // Sort redundant inputs oldest -> newest so any previously dropped UDP packet is recovered in sequence!
-    const sorted = [...packet.inputs].sort((a, b) => a.seq - b.seq);
-    for (const item of sorted) {
-      if (typeof item.seq === 'number' && item.seq > this.lastQueuedSeq[slot]) {
+    const validInputs = packet.inputs
+      .slice(0, 16)
+      .filter((item) => item && typeof item === 'object' && Number.isFinite(item.seq));
+
+    // Sort redundant inputs oldest -> newest so any previously dropped UDP packet is recovered in sequence
+    validInputs.sort((a, b) => a.seq - b.seq);
+
+    for (const item of validInputs) {
+      if (item.seq > this.lastQueuedSeq[slot]) {
         this.inputQueues[slot].push({
           seq: item.seq,
-          tick: item.tick || 0,
-          mask: item.mask | 0,
-          aim: item.aim || 0
+          tick: Number.isFinite(item.tick) ? item.tick : 0,
+          mask: (Number(item.mask) || 0) & 31,
+          aim: Number.isFinite(item.aim) ? item.aim : 0
         });
         this.lastQueuedSeq[slot] = item.seq;
       }
     }
 
-    // Prevent buffer bloat if client temporarily bursts packets; preserve any ACTION bitmask edges!
+    // Prevent buffer bloat if client temporarily bursts packets; preserve any ACTION bitmask edges
     while (this.inputQueues[slot].length > 5) {
       const dropped = this.inputQueues[slot].shift();
       if (this.inputQueues[slot].length > 0) {
-        this.inputQueues[slot][0].mask |= dropped.mask & 16; // Preserve boost trigger edge
+        this.inputQueues[slot][0].mask |= dropped.mask & 16;
       }
       this.ackSeq[slot] = dropped.seq;
     }
   }
 
-  handleActionEvent(slot, packet, serverTime) {
-    if (packet.action !== 'dash') return;
+  handleActionEvent(slot, packet, _serverTime) {
+    if (!packet || packet.action !== 'dash' || !this.pendingDashEvents[slot]) return;
 
-    this.lagCompensator.stats.totalChecks++;
-    const rewoundEntities = this.lagCompensator.getRewoundEntities(packet.viewTime, serverTime);
-    if (!rewoundEntities) return;
-
-    const result = validateAndApplyBumpersDash({
-      currentState: this.state,
-      rewoundEntities,
-      attackerSlot: slot,
-      targetId: packet.targetId || null,
-      dirX: packet.dirX || 0,
-      dirY: packet.dirY || 0
-    });
-
-    if (result.accepted) {
-      this.lagCompensator.stats.acceptedHits++;
-      if (result.event) {
-        this.pendingEvents.push(result.event);
-      }
-    } else {
-      this.lagCompensator.stats.rejectedHits++;
+    const queue = this.pendingDashEvents[slot];
+    if (queue.length >= 4) {
+      queue.shift();
     }
+
+    queue.push({
+      seq: Number.isFinite(packet.seq) ? packet.seq : null,
+      viewTime: Number.isFinite(packet.viewTime) ? packet.viewTime : null,
+      targetId: typeof packet.targetId === 'string' ? packet.targetId : null,
+      dirX: Number.isFinite(packet.dirX) ? packet.dirX : 0,
+      dirY: Number.isFinite(packet.dirY) ? packet.dirY : 0,
+      waitTicks: 0
+    });
   }
 
   restartMatch() {
     for (const slot of this.state.slots) {
       this.state.scores[slot] = 0;
+      this.inputQueues[slot] = [];
+      this.heldInput[slot] = { mask: 0, aim: 0 };
+      this.pendingDashEvents[slot] = [];
     }
     this.state.winner = null;
     resetBumpersRound(this.state);
@@ -100,7 +103,6 @@ export class BumpersSession {
     for (const slot of this.state.slots) {
       const q = this.inputQueues[slot];
       if (q && q.length > 0) {
-        // Drain extra queued item if jitter bunched >3 packets, keeping latency minimal
         let next = q.shift();
         if (q.length >= 3) {
           const mergedMask = next.mask & 16;
@@ -113,13 +115,64 @@ export class BumpersSession {
       tickInputs[slot] = this.heldInput[slot];
     }
 
+    // 1. Run authoritative 60 Hz physics first (consumes boost energy and applies forward dash velocity)
     const simEvents = stepBumpersWorld(this.state, tickInputs);
-    if (this.pendingEvents.length > 0) {
-      simEvents.push(...this.pendingEvents);
-      this.pendingEvents = [];
+
+    // Clear stale pre-reset dash events if a new round just started
+    if (simEvents.some((ev) => ev.kind === 'roundReset')) {
+      for (const slot of this.state.slots) {
+        this.pendingDashEvents[slot] = [];
+      }
     }
 
-    // Record authoritative world state into 250 ms history buffer for Lag Compensation
+    // 2. Evaluate queued ACTION_EVENT dash validations AFTER their matching seq CLIENT_INPUT executed
+    for (const slot of this.state.slots) {
+      const queue = this.pendingDashEvents[slot];
+      if (!queue || queue.length === 0) continue;
+
+      const remaining = [];
+      for (const ev of queue) {
+        ev.waitTicks++;
+        const seqReached = ev.seq === null || this.ackSeq[slot] >= ev.seq;
+        const timedOut = ev.waitTicks >= 6;
+
+        if (!seqReached && !timedOut) {
+          remaining.push(ev);
+          continue;
+        }
+
+        this.lagCompensator.stats.totalChecks++;
+        const rewoundEntities = this.lagCompensator.getRewoundEntities(
+          ev.viewTime !== null ? ev.viewTime : serverTime,
+          serverTime
+        );
+        if (!rewoundEntities) {
+          this.lagCompensator.stats.rejectedHits++;
+          continue;
+        }
+
+        const result = validateAndApplyBumpersDash({
+          currentState: this.state,
+          rewoundEntities,
+          attackerSlot: slot,
+          targetId: ev.targetId,
+          dirX: ev.dirX,
+          dirY: ev.dirY
+        });
+
+        if (result.accepted) {
+          this.lagCompensator.stats.acceptedHits++;
+          if (result.event) {
+            simEvents.push(result.event);
+          }
+        } else {
+          this.lagCompensator.stats.rejectedHits++;
+        }
+      }
+      this.pendingDashEvents[slot] = remaining;
+    }
+
+    // 3. Record authoritative world state into 250 ms history buffer for Lag Compensation
     this.lagCompensator.record(this.state.tick, serverTime, this.state.entities);
 
     const { entities, arena } = serializeBumpersSnapshot(this.state);

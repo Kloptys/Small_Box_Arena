@@ -48,6 +48,7 @@ export class NetworkDiagnostics {
     this.snapTimestamps = [];
     this.lastSnapErrorPx = 0;
     this.lagCompHits = 0;
+    this.serverTick = 0;
   }
 
   recordTx(byteLen) {
@@ -123,7 +124,9 @@ export class NetworkDiagnostics {
    * Updates clock sync passively from incoming SERVER_SNAPSHOT timestamps if PONG hasn't arrived yet.
    */
   observeSnapshotTime(serverTimeMs, tick) {
-    this.serverTick = tick;
+    if (typeof tick === 'number' && tick > this.serverTick) {
+      this.serverTick = tick;
+    }
     if (!this.hasClockSync && typeof serverTimeMs === 'number') {
       this.clockOffsetMs = serverTimeMs - performance.now();
       this.hasClockSync = true;

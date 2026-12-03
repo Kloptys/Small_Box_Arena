@@ -26,6 +26,13 @@ class SmallBoxArenaApp {
     this.activeGameKey = null;
     this.pendingGameKey = null;
     this.activeMatchSignature = null;
+    // Monotonic page-lifetime input sequence counter (never resets across rounds/restarts)
+    this.seqCounter = {
+      value: 0,
+      next() {
+        return ++this.value;
+      }
+    };
 
     this.initDOM();
     this.bindEvents();
@@ -451,12 +458,9 @@ class SmallBoxArenaApp {
       this.updateHostPermissionsUI(Boolean(pkt.isHost), (pkt.players || []).length);
 
       if (pkt.activeGame) {
-        const sig = `${pkt.activeGame}:${(pkt.matchPlayers || []).join(',')}`;
+        const sig = `${pkt.activeGame}:${pkt.matchId ?? 0}`;
         if (!this.activeGame || this.activeMatchSignature !== sig) {
           this.activeMatchSignature = sig;
-          this.startOnlineMatch(pkt);
-        } else {
-          this.victoryOverlay.classList.add('hidden');
           this.startOnlineMatch(pkt);
         }
       } else {
@@ -610,6 +614,7 @@ class SmallBoxArenaApp {
       localSlot: pkt.slot,
       activeSlots: matchPlayers,
       transport: transportClient,
+      seqCounter: this.seqCounter,
       mods: pkt.mods || {}
     };
 
