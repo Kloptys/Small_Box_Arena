@@ -30,6 +30,7 @@ export class TransportClient {
     this.players = [];
     this.members = [];
     this.matchPlayers = [];
+    this.matchId = 0;
 
     this._pingInterval = null;
     this._pendingRemoteCandidates = [];
@@ -123,6 +124,7 @@ export class TransportClient {
         this.players = packet.players || [];
         this.members = packet.members || [];
         this.matchPlayers = packet.matchPlayers || [];
+        this.matchId = packet.matchId ?? 0;
 
         if (packet.transport) {
           this.siteTransport = packet.transport;
@@ -159,6 +161,8 @@ export class TransportClient {
       }
 
       case PACKET_TYPES.SERVER_SNAPSHOT: {
+        // UDP snapshots can arrive after the ROOM_STATE that started the next match
+        if (packet.matchId !== this.matchId) break;
         diagnostics.observeSnapshotTime(packet.serverTime, packet.tick);
         if (this.onGameSnapshot) {
           this.onGameSnapshot(packet);

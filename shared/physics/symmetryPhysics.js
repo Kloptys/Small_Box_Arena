@@ -8,7 +8,9 @@ import {
   ARENA_CENTER_X,
   ARENA_CENTER_Y,
   INPUT_BITS,
-  PLAYER_COLORS
+  LAG_COMP_MAX_REWIND_MS,
+  PLAYER_COLORS,
+  TICK_DT_MS
 } from '../constants.js';
 import { getHexRadius, pointToSegmentDist, round2, round3 } from '../math2d.js';
 
@@ -25,6 +27,7 @@ export const SYMMETRY_CONSTANTS = {
   PROJECTILE_RADIUS: 6,
   SHOOT_COOLDOWN_TICKS: 20,
   SHOOT_RECOIL_VO: 1.05,
+  SHOT_EVENT_WINDOW_TICKS: 6, // How late an ACTION_EVENT may arrive after its bolt was fired
   DEATH_ANIM_TICKS: 6,       // ~100 ms snappy outward knockback animation before death
   DEATH_KNOCKBACK_VO: 7.5,   // Fast outward blast speed during death animation
   INITIAL_LIVES: 3,
@@ -83,6 +86,7 @@ export function createSymmetryState(activeSlots = ['p1', 'p2', 'p3'], mods = {})
   return {
     gameKey: 'symmetryclash',
     tick: 0,
+    matchStartTick: 0, // Arena shrink is measured from here because tick survives restarts
     slots,
     mods: { ...mods },
     platformR: SYMMETRY_CONSTANTS.INITIAL_PLATFORM_R,
@@ -174,6 +178,47 @@ export function stepSymmetryEntity(ent, inputMask = 0, aimAngle = undefined, pla
 }
 
 /**
+ * Moves a projectile by 1 tick and checks it against `targets` (live or rewound positions).
+ * A hit always starts the knockback on the live entity.
+ */
+function advanceProjectile(state, proj, targets, events, hitKind) {
+  const prevX = proj.x;
+  const prevY = proj.y;
+  proj.x += proj.vx;
+  proj.y += proj.vy;
+  proj.ttl--;
+  if (proj.ttl <= 0 || proj.x < -40 || proj.x > 840 || proj.y < -40 || proj.y > 540) {
+    proj.dead = true;
+    return;
+  }
+
+  const projRadius = state.mods.chaos ? 11 : SYMMETRY_CONSTANTS.PROJECTILE_RADIUS;
+  for (const slot of state.slots) {
+    if (slot === proj.owner) continue;
+    const live = state.entities[slot];
+    const target = targets[slot];
+    if (!live || live.dead || live.dyingTimer > 0 || live.invulnTimer > 0) continue;
+    if (!target || target.dead || target.invulnTimer > 0) continue;
+
+    if (pointToSegmentDist(target.x, target.y, prevX, prevY, proj.x, proj.y) <= live.radius + projRadius) {
+      proj.dead = true;
+      live.dyingTimer = SYMMETRY_CONSTANTS.DEATH_ANIM_TICKS;
+      live.vo = SYMMETRY_CONSTANTS.DEATH_KNOCKBACK_VO;
+      live.angVel = 0;
+      events.push({
+        kind: hitKind,
+        attacker: proj.owner,
+        target: slot,
+        x: round2(proj.x),
+        y: round2(proj.y),
+        color: proj.color
+      });
+      return;
+    }
+  }
+}
+
+/**
  * Advances the authoritative Symmetry Clash world by 1 tick (60 Hz).
  * Projectiles travel physically and kill ONLY on live hitbox contact, triggering a fast
  * outward knockback animation (~100 ms) that ends in elimination.
@@ -185,7 +230,7 @@ export function stepSymmetryWorld(state, inputsBySlot = {}) {
   state.tick++;
   state.platformR = Math.max(
     SYMMETRY_CONSTANTS.MIN_PLATFORM_R,
-    SYMMETRY_CONSTANTS.INITIAL_PLATFORM_R - state.tick * SYMMETRY_CONSTANTS.SHRINK_PER_TICK
+    SYMMETRY_CONSTANTS.INITIAL_PLATFORM_R - (state.tick - state.matchStartTick) * SYMMETRY_CONSTANTS.SHRINK_PER_TICK
   );
 
   // 1. Update players, advance death knockback animations, & spawn traveling projectiles
@@ -248,6 +293,7 @@ export function stepSymmetryWorld(state, inputsBySlot = {}) {
         vy: dirY * projSpd,
         color: ent.color,
         ttl: 85,
+        spawnTick: state.tick,
         dead: false
       });
       events.push({
@@ -261,43 +307,8 @@ export function stepSymmetryWorld(state, inputsBySlot = {}) {
   }
 
   // 2. Advance projectiles & check strictly against each target's LIVE hitbox
-  const projRadius = state.mods.chaos ? 11 : SYMMETRY_CONSTANTS.PROJECTILE_RADIUS;
   for (const proj of state.projectiles) {
-    if (proj.dead) continue;
-    const prevX = proj.x;
-    const prevY = proj.y;
-    proj.x += proj.vx;
-    proj.y += proj.vy;
-    proj.ttl--;
-    if (proj.ttl <= 0 || proj.x < -40 || proj.x > 840 || proj.y < -40 || proj.y > 540) {
-      proj.dead = true;
-      continue;
-    }
-
-    for (const slot of state.slots) {
-      if (slot === proj.owner) continue;
-      const target = state.entities[slot];
-      if (!target || target.dead || target.dyingTimer > 0 || target.invulnTimer > 0) continue;
-
-      const hitRadius = target.radius + projRadius;
-      const currentDist = pointToSegmentDist(target.x, target.y, prevX, prevY, proj.x, proj.y);
-
-      if (currentDist <= hitRadius) {
-        proj.dead = true;
-        target.dyingTimer = SYMMETRY_CONSTANTS.DEATH_ANIM_TICKS;
-        target.vo = SYMMETRY_CONSTANTS.DEATH_KNOCKBACK_VO;
-        target.angVel = 0;
-        events.push({
-          kind: 'projectileHit',
-          attacker: proj.owner,
-          target: slot,
-          x: round2(proj.x),
-          y: round2(proj.y),
-          color: proj.color
-        });
-        break;
-      }
-    }
+    if (!proj.dead) advanceProjectile(state, proj, state.entities, events, 'projectileHit');
   }
 
   // Mid-air projectile-projectile clash sparks
@@ -337,89 +348,33 @@ export function stepSymmetryWorld(state, inputsBySlot = {}) {
 }
 
 /**
- * Server-Side Lag Compensation Validation for Symmetry Clash Projectiles (PDF Sec. 3.2 & 7).
- * Rewinds remote opponents to the shooter's `viewTime` and checks if the fired energy bolt's
- * trajectory intersects the opponent in the shooter's view.
+ * Server-Side Lag Compensation for Symmetry Clash projectiles (PDF Sec. 3.2 & 6).
+ * Moves the shooter's new bolt forward by the delay between what the shooter saw (`viewTime`) and now,
+ * checking every step against opponents rewound to that moment. Afterwards the bolt keeps flying
+ * normally and only hits live hitboxes, so a distant player can still dodge it.
  */
-export function validateAndApplySymmetryShot({
-  currentState,
-  rewoundEntities,
-  attackerSlot,
-  targetId = null,
-  angle = 0
-}) {
-  if (!currentState || currentState.winner) {
-    return { accepted: false, reason: 'MATCH_INACTIVE' };
+export function compensateSymmetryShot({ state, shooterSlot, viewTime, serverTime, getEntitiesAt, events }) {
+  if (state.winner || !Number.isFinite(viewTime)) return false;
+
+  const proj = state.projectiles.find(
+    (p) =>
+      p.owner === shooterSlot &&
+      !p.compensated &&
+      state.tick - p.spawnTick <= SYMMETRY_CONSTANTS.SHOT_EVENT_WINDOW_TICKS
+  );
+  if (!proj) return false;
+  proj.compensated = true;
+
+  const firedAt = serverTime - (state.tick - proj.spawnTick) * TICK_DT_MS;
+  const maxTicks = Math.floor(LAG_COMP_MAX_REWIND_MS / TICK_DT_MS);
+  const delayTicks = Math.min(maxTicks, Math.round((firedAt - viewTime) / TICK_DT_MS));
+
+  for (let remaining = delayTicks - 1; remaining >= 0 && !proj.dead; remaining--) {
+    const targets = getEntitiesAt(serverTime - remaining * TICK_DT_MS);
+    advanceProjectile(state, proj, targets, events, 'lagCompProjectileHit');
   }
-
-  const attackerNow = currentState.entities[attackerSlot];
-  if (!attackerNow || attackerNow.dead) {
-    return { accepted: false, reason: 'ATTACKER_DEAD' };
-  }
-
-  if (
-    attackerNow.lastLagCompShotTick &&
-    currentState.tick - attackerNow.lastLagCompShotTick < SYMMETRY_CONSTANTS.SHOOT_COOLDOWN_TICKS - 2
-  ) {
-    return { accepted: false, reason: 'COOLDOWN' };
-  }
-
-  const attackerAtView = rewoundEntities[attackerSlot] || attackerNow;
-  const shotAngle = angle || attackerNow.aimAngle;
-  const dx = Math.cos(shotAngle);
-  const dy = Math.sin(shotAngle);
-
-  // Ray segment across hexagonal arena (~420 px max chord)
-  const startX = attackerAtView.x;
-  const startY = attackerAtView.y;
-  const endX = startX + dx * 420;
-  const endY = startY + dy * 420;
-
-  const candidates = targetId && targetId !== attackerSlot
-    ? [targetId]
-    : currentState.slots.filter((s) => s !== attackerSlot);
-
-  for (const candSlot of candidates) {
-    const targetNow = currentState.entities[candSlot];
-    const targetRewound = rewoundEntities[candSlot];
-    if (!targetNow || targetNow.dead || targetNow.invulnTimer > 0) continue;
-    if (!targetRewound || targetRewound.dead) continue;
-
-    if (targetNow.lastHitByProjTick && currentState.tick - targetNow.lastHitByProjTick <= 4) {
-      continue;
-    }
-
-    const hitDist = pointToSegmentDist(targetRewound.x, targetRewound.y, startX, startY, endX, endY);
-    if (hitDist <= targetNow.radius + SYMMETRY_CONSTANTS.PROJECTILE_RADIUS + 4) {
-      attackerNow.lastLagCompShotTick = currentState.tick;
-      targetNow.vo += SYMMETRY_CONSTANTS.HIT_KNOCKBACK_VO;
-      targetNow.lastHitByProjTick = currentState.tick;
-
-      // Remove any duplicate in-flight projectile just spawned by this shooter so it doesn't double-hit
-      for (let i = currentState.projectiles.length - 1; i >= 0; i--) {
-        const p = currentState.projectiles[i];
-        if (p.owner === attackerSlot && p.ttl >= 70) {
-          p.dead = true;
-          break;
-        }
-      }
-
-      return {
-        accepted: true,
-        targetSlot: candSlot,
-        event: {
-          kind: 'lagCompProjectileHit',
-          attacker: attackerSlot,
-          target: candSlot,
-          x: round2(targetNow.x),
-          y: round2(targetNow.y),
-          color: attackerNow.color
-        }
-      };
-    }
-  }
-
-  return { accepted: false, reason: 'MISS_IN_REWOUND_VIEW' };
+  state.projectiles = state.projectiles.filter((p) => !p.dead);
+  return true;
 }
 
 export function serializeSymmetrySnapshot(state) {

@@ -72,8 +72,9 @@ export class ClientPredictor {
 
   /**
    * Reconciles local predicted entity against the server's authoritative state at `ackSeq`.
+   * Pass `countSnap = false` for expected jumps (round end, respawn) that are not network errors.
    */
-  reconcile(localEntity, authEntity, ackSeq, applyAuthStateFn, replayStepFn) {
+  reconcile(localEntity, authEntity, ackSeq, applyAuthStateFn, replayStepFn, countSnap = true) {
     if (!localEntity || !authEntity) return;
 
     if (!ackSeq || this.history.length === 0) {
@@ -103,7 +104,7 @@ export class ClientPredictor {
     }
 
     if (discrepancyPx > RECONCILE_SNAP_THRESHOLD) {
-      if (ackIndex !== -1 || discrepancyPx > RECONCILE_SNAP_THRESHOLD * 1.5) {
+      if (countSnap && (ackIndex !== -1 || discrepancyPx > RECONCILE_SNAP_THRESHOLD * 1.5)) {
         diagnostics.recordReconciliationSnap(discrepancyPx);
       }
     } else if (discrepancyPx > 0.05) {

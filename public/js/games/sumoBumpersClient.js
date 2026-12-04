@@ -76,6 +76,10 @@ export default class SumoBumpersClient {
     if (packet.tick <= this.lastAuthTick) return;
     this.lastAuthTick = packet.tick;
 
+    // Must be known before reconciling: the server does not simulate inputs between rounds
+    const wasRoundEnded = this.roundEnded;
+    if (packet.arena) this.roundEnded = Boolean(packet.arena.roundEnded);
+
     if (!this.isSpectator && this.localEntity) {
       const authLocal = (packet.entities || []).find((e) => e.id === this.localSlot);
       const ackSeq = packet.ack ? packet.ack[this.localSlot] : 0;
@@ -97,9 +101,8 @@ export default class SumoBumpersClient {
             dst.shieldExpand = src.sh || 0;
             dst.eliminated = Boolean(src.el);
           },
-          (ent, mask, _aim, tick) => {
-            stepBumperEntity(ent, mask, this.mods, tick, null);
-          }
+          (ent, mask, _aim, tick) => this._predictStep(ent, mask, tick),
+          !wasRoundEnded && !this.roundEnded
         );
       }
     }
@@ -108,7 +111,6 @@ export default class SumoBumpersClient {
       this.ringRadius = packet.arena.ringRadius ?? this.ringRadius;
       this.ringColor = packet.arena.ringColor || this.ringColor;
       this.roundTime = packet.arena.roundTime ?? this.roundTime;
-      this.roundEnded = Boolean(packet.arena.roundEnded);
       if (packet.arena.scores) {
         this.scores = { ...packet.arena.scores };
       }
@@ -148,10 +150,15 @@ export default class SumoBumpersClient {
         triggerScreenShake();
         this.particles.spawnExplosion(ev.x, ev.y, ev.color || '#ef4444', 36, 2.2);
       } else if (ev.kind === 'roundReset') {
-        this.predictor.reset();
+        // Keep unacked inputs: the server still applies them in the new round
         this.particles.clear();
       }
     }
+  }
+
+  _predictStep(ent, mask, tick) {
+    if (this.roundEnded) return null;
+    return stepBumperEntity(ent, mask, this.mods, tick, null);
   }
 
   tick() {
@@ -165,7 +172,7 @@ export default class SumoBumpersClient {
         this.localEntity,
         mask,
         0,
-        (ent, m, _aim, t) => stepBumperEntity(ent, m, this.mods, t, null)
+        (ent, m, _aim, t) => this._predictStep(ent, m, t)
       );
 
       if (this.transport) {

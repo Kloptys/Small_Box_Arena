@@ -58,7 +58,7 @@ Tüm mesajlar `shared/protocol.js` içinde tanımlanan kompakt JSON nesneleridir
 | `RTC_SIGNAL` | Çift yönlü | WebSocket | `answer` (istemci SDP cevabı) ve `ice` (ICE adayları); yalnızca WebRTC sitesinde kullanılır |
 | `ROOM_ACTION` | İstemci | WebSocket | `CLAIM_ROLE` (herkes, lobideyken), `START_MATCH`, `RESTART_MATCH`, `EXIT_MATCH` (yalnızca host) |
 | `CLIENT_INPUT` | İstemci | WS / DataChannel | `seq`, `tick`, `t`, `inputs[]` — Son 6 onaylanmamış girdiyi tekrarlar; tekil UDP kaybında girdi düşmesini önler |
-| `SERVER_SNAPSHOT` | Sunucu | WS / DataChannel | `tick`, `serverTime`, `ack` (oyuncu başına son işlenen `seq`), `entities[]`, `arena`, isteğe bağlı `events[]` |
+| `SERVER_SNAPSHOT` | Sunucu | WS / DataChannel | `matchId`, `tick`, `serverTime`, `ack` (oyuncu başına son işlenen `seq`), `entities[]`, `arena`, isteğe bağlı `events[]` |
 | `ACTION_EVENT` | İstemci | WS / DataChannel | `action`, `seq`, `viewTime`, `targetId`, `dirX`, `dirY` — İstemci niyet bildirimi (Sumo Bumpers dash geri sarması) |
 | `PING` / `PONG` | Çift yönlü | WS / DataChannel | `sendTime`, `serverTime` — 500 ms aralıkla RTT, RFC 3550 jitter ve saat farkı ölçümü |
 | `ERROR` | Sunucu | WebSocket | `code` (`ROOM_NOT_FOUND`, `ROOM_FULL`, `ROLE_TAKEN`, `HOST_ONLY`, `NOT_ENOUGH_PLAYERS`, `TOO_MANY_PLAYERS`) ve `message` |
@@ -103,6 +103,7 @@ Oyuncular daralan altıgen bir platformun çevresinde yörünge hareketi yapar, 
 
 - **Kontroller:** Yörüngede hareket `A`/`D` veya `Sol`/`Sağ` ok; Nişan alma fare imleci; Ateş etme **fare sol tık** (`mousedown`).
 - **Vuruş mekaniği:** Mermiler fiziksel hızla (`10.5 px/tick`) uçar ve yalnızca hedef oyuncunun güncel hitbox'ına (`PLAYER_HIT_RADIUS = 15 px`) değdiğinde isabet kaydeder; oyuncu mermi yoldayken kaçarsa eski konumdan hayalet vuruş almaz. İsabet alan oyuncu `6` tick (~`100 ms`) süren hızlı dışa sarsılma animasyonunun ardından elenir.
+- **Lag compensation:** Mermi ateşlendiğinde sunucu, atıcının `viewTime` anı ile şimdiki zaman arasındaki gecikme kadar (en fazla 250 ms) mermiyi ileri taşır ve her adımı rakiplerin o andaki konumuna göre doğrular. Bu yetişme adımından sonra mermi normal uçar ve yalnızca güncel hitbox'a isabet eder.
 - **İsteğe bağlı modlar:** `Turbo` (hızlı yörünge ve mermi), `Lunar` (düşük açısal sürtünme), `Chaos Size` (büyütülmüş `11 px` mermi yarıçapı).
 
 ### 5.3. Arena Showdown (2 oyuncu)
@@ -135,7 +136,7 @@ Oyun içi istismar tarafında, Sumo Bumpers'ta dash tuşunu basılı tutup enerj
 
 Proje öneri formunun 5. bölümündeki deney matrisi için depo içinde üç hazır kabuk betiği bulunur:
 
-- `scripts/netem-local.sh`: Yerel Linux loopback (`lo`) arayüzünde `rtt50`, `rtt150`, `rtt300`, `loss5`, `rtt150-loss5` ve `reset` profillerini tek komutla uygular (paketler `lo` üzerinden iki yönlü geçtiği için tek yön gecikmesi yarı değerden verilir).
+- `scripts/netem-local.sh`: Yerel Linux loopback (`lo`) arayüzünde `50ms`, `150ms`, `300ms`, `loss5`, `150ms-loss5` ve `reset` profillerini tek komutla uygular (değerler öneri formundaki gibi her yöne ayrı uygulanır; RTT, yazan gecikmenin iki katıdır).
 - `scripts/netem-vps.sh`: VPS üzerindeki `eth0` arayüzünde aynı senaryoları uygular. `prio` + `u32` filtreleriyle TCP port `22` (SSH) trafiğini kesin olarak hariç tutar ve erişim kaybına karşı 300 saniyelik otomatik geri alma zamanlayıcısı kurar.
 - `scripts/capture-traffic.sh`: Belirtilen site (`ws` veya `webrtc`), arayüz ve süre için `tcpdump` ile `.pcap` dosyası üretir; sistemde varsa `capinfos` özetini basar.
 
@@ -143,7 +144,7 @@ Proje öneri formunun 5. bölümündeki deney matrisi için depo içinde üç ha
 
 ## 9. Otomatik doğrulama paketi (`npm test`)
 
-`tests/verify_architecture.js` harici tarayıcı bağımlılığı olmadan (yalnızca `node:assert/strict`, `ws` ve `node-datachannel` ile) 7 uçtan uca test çalıştırır:
+`tests/verify_architecture.js` harici tarayıcı bağımlılığı olmadan (yalnızca `node:assert/strict`, `ws` ve `node-datachannel` ile) 8 uçtan uca test çalıştırır:
 
 1. **Tahmin, mutabakat ve sırasız WebRTC koruması:** Paylaşımlı monotonik `seqCounter` değerinin `reset()` sonrası korunduğunu, harici çarpışmada rollback-replay ve snap sayacının çalıştığını, eski tick'li UDP snapshot'ların yerel oyuncuyu geri atmadığını ve `snaps/min` sayacını şişirmediğini doğrular.
 2. **Hermite ara değerleme:** 75 ms gecikme penceresinde iki snapshot arasındaki uzaktaki oyuncu konumunu doğrular.
@@ -152,3 +153,4 @@ Proje öneri formunun 5. bölümündeki deney matrisi için depo içinde üç ha
 5. **Canlı WebRTC DataChannel (UDP) sitesi:** Gerçek SDP offer/answer + ICE el sıkışması kurup UDP datagram üzerinden 60 Hz snapshot ve `PONG` iletimini doğrular.
 6. **Lobi rol seçimi, host kilidi ve 3 oyun akışı:** Renk değiştirme, misafire `HOST_ONLY`, 3 kişilik lobide 2 kişilik Showdown'a `TOO_MANY_PLAYERS` hatası, 3. kişinin Spectator'a geçmesiyle maçın başlaması ve izleyicinin canlı snapshot alması doğrulanır.
 7. **Oturum yaşam döngüsü, çökme koruması ve saat senkronizasyonu:** `roundReset` ve `RESTART_MATCH` sonrası monotonik `seq` kontrolünün sürdüğünü, maç ortası izleyici giriş/çıkışında `matchId` değerinin değişmediğini, `gameKey: "constructor"`, `inputs: [null, ...]` ve `>16 KB` paketlerin sunucuyu çökertmediğini ve 400 ms takılma sonrasında `AuthoritativeGameLoop` saat kaymasının oluşmadığını kanıtlar.
+8. **Raund sonu snap sayımı ve eski maç paketleri:** Sumo Bumpers raund bitişinin ve yeniden doğmanın `snaps/min` sayacını artırmadığını, önceki maçtan geç gelen snapshot'ların `matchId` ile elendiğini ve Symmetry Clash mermilerinde lag compensation'ın çalıştığını doğrular.

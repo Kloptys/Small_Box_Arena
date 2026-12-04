@@ -421,6 +421,7 @@ export class RoomManager {
     for (const room of this.rooms.values()) {
       if (!room.session) continue;
       const snapshotPacket = room.session.step(serverTime);
+      snapshotPacket.matchId = room.matchId;
       for (const member of room.members.values()) {
         if (member.conn.isGameChannelReady()) {
           member.conn.sendGame(snapshotPacket);

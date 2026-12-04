@@ -1,20 +1,24 @@
 /**
  * Small-Box Arena // Authoritative Server Session for Symmetry Clash
- * Projectiles travel physically and eliminate opponents strictly on live hitbox contact
- * after a fast (~100 ms) outward knockback animation.
+ * Projectiles travel physically and eliminate opponents on hitbox contact after a fast (~100 ms)
+ * outward knockback animation. New bolts are lag-compensated to the shooter's `viewTime`.
  */
 
 import { buildServerSnapshotPacket } from '../../shared/protocol.js';
 import {
+  compensateSymmetryShot,
   createSymmetryState,
   serializeSymmetrySnapshot,
   stepSymmetryWorld
 } from '../../shared/physics/symmetryPhysics.js';
+import { LagCompensator } from '../lagCompensator.js';
 
 export class SymmetrySession {
   constructor(activeSlots, mods = {}) {
     this.gameKey = 'symmetryclash';
     this.state = createSymmetryState(activeSlots, mods);
+    this.lagCompensator = new LagCompensator();
+    this.pendingShots = {}; // Latest unprocessed shot intent per slot
 
     this.inputQueues = {};
     this.lastQueuedSeq = {};
@@ -58,8 +62,10 @@ export class SymmetrySession {
     }
   }
 
-  handleActionEvent() {
-    // Hits are resolved strictly on live projectile-hitbox contact inside stepSymmetryWorld
+  handleActionEvent(slot, packet) {
+    if (!packet || packet.action !== 'shoot' || !this.inputQueues[slot]) return;
+    if (!Number.isFinite(packet.seq) || !Number.isFinite(packet.viewTime)) return;
+    this.pendingShots[slot] = { seq: packet.seq, viewTime: packet.viewTime };
   }
 
   restartMatch() {
@@ -70,6 +76,9 @@ export class SymmetrySession {
     }
     this.state = createSymmetryState(this.state.slots, this.state.mods);
     this.state.tick = prevTick;
+    this.state.matchStartTick = prevTick;
+    this.pendingShots = {};
+    this.lagCompensator.clear();
   }
 
   step(serverTime) {
@@ -90,6 +99,21 @@ export class SymmetrySession {
     }
 
     const simEvents = stepSymmetryWorld(this.state, tickInputs);
+    this.lagCompensator.record(this.state.tick, serverTime, this.state.entities);
+
+    for (const slot of Object.keys(this.pendingShots)) {
+      const shot = this.pendingShots[slot];
+      if (this.ackSeq[slot] < shot.seq) continue; // Wait until the matching input has fired the bolt
+      delete this.pendingShots[slot];
+      compensateSymmetryShot({
+        state: this.state,
+        shooterSlot: slot,
+        viewTime: shot.viewTime,
+        serverTime,
+        getEntitiesAt: (time) => this.lagCompensator.getRewoundEntities(time, serverTime),
+        events: simEvents
+      });
+    }
 
     const { entities, arena } = serializeSymmetrySnapshot(this.state);
     return buildServerSnapshotPacket(

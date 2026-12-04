@@ -9,6 +9,7 @@
  *  6. Lobby Color Selection, Host-Only Start & Spectator Overflow Unlock
  *  7. Regression Suite: Round/Restart Monotonic Input Control, Mid-Match Spectator matchId Stability,
  *     Crash-Proof Input/Prototype Validation, Oversized Payload Protection & GameLoop Clock-Drift Immunity
+ *  8. Round-End Snap Counting, Stale Match Snapshot Guard & Symmetry Clash Lag Compensation
  */
 
 import assert from 'node:assert/strict';
@@ -42,6 +43,7 @@ import { createSmallBoxServer } from '../server/index.js';
 import { ClientPredictor } from '../public/js/net/predictor.js';
 import { EntityInterpolator } from '../public/js/net/interpolator.js';
 import { diagnostics } from '../public/js/net/diagnostics.js';
+import { TransportClient } from '../public/js/net/transportClient.js';
 import SumoBumpersClient from '../public/js/games/sumoBumpersClient.js';
 import SymmetryClashClient from '../public/js/games/symmetryClashClient.js';
 
@@ -69,7 +71,7 @@ function createMockInput() {
 }
 
 async function testPredictionReconciliationAndStaleSnapshots() {
-  console.log('▶ [1/7] Testing Deterministic Prediction, Monotonic Seq & Stale WebRTC Snapshot Guard...');
+  console.log('▶ [1/8] Testing Deterministic Prediction, Monotonic Seq & Stale WebRTC Snapshot Guard...');
   diagnostics.resetSessionMetrics();
 
   const sharedSeq = {
@@ -212,7 +214,7 @@ async function testPredictionReconciliationAndStaleSnapshots() {
 }
 
 async function testEntityInterpolation() {
-  console.log('▶ [2/7] Testing 50-100 ms Hermite Entity Interpolation...');
+  console.log('▶ [2/8] Testing 50-100 ms Hermite Entity Interpolation...');
   const interp = new EntityInterpolator(75);
   interp.pushSnapshot({
     tick: 10,
@@ -233,7 +235,7 @@ async function testEntityInterpolation() {
 }
 
 async function testBumpersDashAntiCheatAndSymmetryClash() {
-  console.log('▶ [3/7] Testing Real BumpersSession Dash Ordering, Hold-Key Anti-Cheat & Symmetry Clash...');
+  console.log('▶ [3/8] Testing Real BumpersSession Dash Ordering, Hold-Key Anti-Cheat & Symmetry Clash...');
 
   // A) Real BumpersSession Dash: ACTION_EVENT arrives BEFORE matching CLIENT_INPUT (worst-case race!)
   const session = new BumpersSession(['p1', 'p2'], {});
@@ -434,7 +436,7 @@ async function testBumpersDashAntiCheatAndSymmetryClash() {
 }
 
 async function testLiveWebSocketSite() {
-  console.log('▶ [4/7] Testing Live WebSocket (TCP) Authoritative Site at 60 Hz...');
+  console.log('▶ [4/8] Testing Live WebSocket (TCP) Authoritative Site at 60 Hz...');
   const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
   const port = await server.start();
 
@@ -590,7 +592,7 @@ async function connectWebRtcPeerClient(port, joinPacket) {
 }
 
 async function testLiveWebRtcSite() {
-  console.log('▶ [5/7] Testing Live WebRTC DataChannel (UDP Unordered/Unreliable) Site at 60 Hz...');
+  console.log('▶ [5/8] Testing Live WebRTC DataChannel (UDP Unordered/Unreliable) Site at 60 Hz...');
   const server = createSmallBoxServer({ transportMode: 'webrtc', port: 0 });
   const port = await server.start();
 
@@ -657,7 +659,7 @@ async function connectTestWsClient(port) {
 }
 
 async function testLobbyColorSelectionHostLockAndSpectatorOverflow() {
-  console.log('▶ [6/7] Testing Color Selection, Host-Only Start & 3-Player Spectator Unlock (2P Showdown)...');
+  console.log('▶ [6/8] Testing Color Selection, Host-Only Start & 3-Player Spectator Unlock (2P Showdown)...');
   const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
   const port = await server.start();
 
@@ -740,7 +742,7 @@ async function testLobbyColorSelectionHostLockAndSpectatorOverflow() {
 }
 
 async function testSessionLifecycleCrashProofingAndClockSync() {
-  console.log('▶ [7/7] Testing Restart/RoundReset Input Control, Mid-Match matchId, Crash-Proofing & Clock Sync...');
+  console.log('▶ [7/8] Testing Restart/RoundReset Input Control, Mid-Match matchId, Crash-Proofing & Clock Sync...');
 
   // 1) Verify monotonic tick preservation across restartMatch() in all 3 session classes
   const symSess = new SymmetrySession(['p1', 'p2'], {});
@@ -749,6 +751,12 @@ async function testSessionLifecycleCrashProofingAndClockSync() {
   symSess.restartMatch();
   const symSnapAfter = symSess.step(200);
   assert.ok(symSnapAfter.tick > symTickBefore, 'SymmetrySession tick must stay monotonic after restartMatch');
+
+  // A restart after a long match must bring back the full-size arena
+  for (let i = 0; i < 2000; i++) symSess.step(300 + i * 16.67);
+  assert.ok(symSess.state.platformR < 150, 'Arena must shrink during a long match');
+  symSess.restartMatch();
+  assert.ok(symSess.step(40000).arena.platformR > 194, 'Arena must be full size again after restartMatch');
 
   const arcSess = new ArcadeSession('showdown', ['p1', 'p2'], {});
   for (let i = 0; i < 10; i++) arcSess.step(i * 16.67);
@@ -887,6 +895,104 @@ async function testSessionLifecycleCrashProofingAndClockSync() {
   }
 }
 
+async function testRoundEndSnapsAndStaleMatchSnapshots() {
+  console.log('▶ [8/8] Testing Round-End Snaps, Stale Match Snapshots & Symmetry Clash Lag Compensation...');
+
+  // 1) A surviving player holding a direction must not produce snaps at round end or respawn
+  const LATENCY_TICKS = 4;
+  const session = new BumpersSession(['p1', 'p2'], {});
+  const toServer = [];
+  const toClient = [];
+  let now = 0;
+  const client = new SumoBumpersClient(
+    createMockCanvas(),
+    { ...createMockInput(), sampleOnlineMask: () => INPUT_BITS.RIGHT },
+    () => {},
+    {
+      localSlot: 'p1',
+      activeSlots: ['p1', 'p2'],
+      transport: { send: (pkt) => toServer.push({ at: now + LATENCY_TICKS, pkt }) }
+    }
+  );
+
+  let sawFreeze = false;
+  let sawReset = false;
+  for (now = 1; now <= 140; now++) {
+    if (now === 20) diagnostics.resetSessionMetrics(); // Ignore initial sync
+    if (now === 25) session.state.entities.p2.x = 9999; // Ring-out ends the round
+
+    while (toServer.length > 0 && toServer[0].at <= now) {
+      session.enqueueClientInput('p1', toServer.shift().pkt);
+    }
+    toClient.push({ at: now + LATENCY_TICKS, pkt: session.step(now * 16.6667) });
+
+    while (toClient.length > 0 && toClient[0].at <= now) {
+      const { pkt } = toClient.shift();
+      // Audio/screen-shake events need a DOM; only roundReset affects prediction
+      const events = (pkt.events || []).filter((e) => e.kind === 'roundReset');
+      if (events.length > 0) sawReset = true;
+      client.onServerSnapshot({ ...pkt, events });
+    }
+    if (client.roundEnded) sawFreeze = true;
+    client.tick();
+  }
+  assert.ok(sawFreeze && sawReset, 'Scenario must cover both round end and round reset');
+  assert.ok(client.localEntity.vx > 0, 'Player must be moving again in the new round');
+  assert.equal(diagnostics.totalSnaps, 0, 'Round end and respawn must NOT count as reconciliation snaps');
+
+  // 2) A late snapshot of the previous match must not reach the restarted game
+  const transport = new TransportClient();
+  const received = [];
+  transport.onGameSnapshot = (pkt) => received.push(pkt.matchId);
+  const snapshot = (matchId) => ({ type: PACKET_TYPES.SERVER_SNAPSHOT, matchId, tick: 1, serverTime: 1 });
+  await transport._dispatchIncoming({ type: PACKET_TYPES.ROOM_STATE, matchId: 2 });
+  await transport._dispatchIncoming(snapshot(1));
+  await transport._dispatchIncoming(snapshot(2));
+  assert.deepEqual(received, [2], 'Snapshots of a previous match must be dropped');
+
+  // 3) Symmetry Clash: p1 shoots at where p2 was 14 ticks ago; p2 has been moving since
+  const shootAtDelayedTarget = ({ arenaAgeTicks, sendShotEvent }) => {
+    const sym = new SymmetrySession(['p1', 'p2'], {});
+    sym.state.matchStartTick = -arenaAgeTicks;
+    let tick = 0;
+    let seq = 0;
+    const hits = [];
+    const run = (p1Mask, p2Mask, aim = 0) => {
+      tick++;
+      seq++;
+      sym.enqueueClientInput('p1', buildClientInputPacket(seq, tick, 0, [{ seq, tick, mask: p1Mask, aim }]));
+      sym.enqueueClientInput('p2', buildClientInputPacket(seq, tick, 0, [{ seq, tick, mask: p2Mask, aim: 0 }]));
+      const snap = sym.step(tick * 16.6667);
+      hits.push(...(snap.events || []).filter((e) => e.kind.endsWith('rojectileHit')).map((e) => e.kind));
+    };
+    for (let i = 0; i < 10; i++) run(0, 0);
+    const viewTime = tick * 16.6667;
+    const { p1, p2 } = sym.state.entities;
+    const aim = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+    for (let i = 0; i < 14; i++) run(0, INPUT_BITS.RIGHT);
+    if (sendShotEvent) {
+      sym.handleActionEvent('p1', buildActionEventPacket({ action: 'shoot', seq: seq + 1, viewTime, angle: aim }));
+    }
+    run(INPUT_BITS.ACTION, INPUT_BITS.RIGHT, aim);
+    for (let i = 0; i < 50; i++) run(0, INPUT_BITS.RIGHT);
+    return hits;
+  };
+  assert.deepEqual(
+    shootAtDelayedTarget({ arenaAgeTicks: 6000, sendShotEvent: false }), [],
+    'Without lag compensation the delayed shot misses'
+  );
+  assert.deepEqual(
+    shootAtDelayedTarget({ arenaAgeTicks: 6000, sendShotEvent: true }), ['lagCompProjectileHit'],
+    'Shot must hit the target the shooter saw'
+  );
+  assert.deepEqual(
+    shootAtDelayedTarget({ arenaAgeTicks: 0, sendShotEvent: true }), [],
+    'A distant player must still be able to dodge a compensated bolt'
+  );
+
+  console.log('  ✔ Round-end snaps, stale match snapshots & Symmetry Clash lag compensation verified.');
+}
+
 async function main() {
   console.log('==============================================================');
   console.log('  SMALL-BOX ARENA // AUTOMATED VERIFICATION SUITE');
@@ -898,8 +1004,9 @@ async function main() {
   await testLiveWebRtcSite();
   await testLobbyColorSelectionHostLockAndSpectatorOverflow();
   await testSessionLifecycleCrashProofingAndClockSync();
+  await testRoundEndSnapsAndStaleMatchSnapshots();
   console.log('==============================================================');
-  console.log('  ALL 7 ARCHITECTURAL & REGRESSION TESTS PASSED SUCCESSFULLY! ');
+  console.log('  ALL 8 ARCHITECTURAL & REGRESSION TESTS PASSED SUCCESSFULLY! ');
   console.log('==============================================================');
   process.exit(0);
 }

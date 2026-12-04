@@ -26,7 +26,7 @@ Small_Box_Arena/
 │       └── net/            # predictor, interpolator, transportClient, diagnostics
 ├── deploy/                 # Nginx çift site şablonu, UFW betiği ve systemd servis birimleri
 ├── scripts/                # Linux tc netem (yerel/VPS) ve tcpdump/Wireshark yakalama betikleri
-├── tests/                  # 7 aşamalı uçtan uca mimari ve regresyon test paketi
+├── tests/                  # 8 aşamalı uçtan uca mimari ve regresyon test paketi
 ├── package.json            # Yalnızca 3 üretim bağımlılığı: express, ws, node-datachannel
 └── package-lock.json
 ```
@@ -49,7 +49,7 @@ npm run start:ws
 npm run start:webrtc
 ```
 
-Tüm 7 mimari, protokol ve regresyon testini çalıştırmak için:
+Tüm 8 mimari, protokol ve regresyon testini çalıştırmak için:
 
 ```bash
 npm test
