@@ -4,17 +4,26 @@ Small-Box Arena, Başkent Üniversitesi Bilgisayar Mühendisliği Bölümü BİL
 
 ## Depo belgeleri
 
-Projeyi ilk kez inceleyen herkes aşağıdaki üç belgeden tüm mimariye, geliştirme geçmişine ve resmi proje kapsamına ulaşabilir:
+Projeyi ilk kez inceleyen herkes aşağıdaki belgelerden tüm mimariye, geliştirme geçmişine, test bulgularına ve resmi proje kapsamına ulaşabilir:
 
 - [docs/PROJE_ANLATIMI.md](docs/PROJE_ANLATIMI.md): Sistem mimarisi, uygulama katmanı protokolü, gecikme azaltma yığını, üç oyunun kuralları, `F3` tanılama katmanı, `netem`/Wireshark ölçüm planı ve ekip iş bölümü.
 - [docs/SOHBET_OZETI.md](docs/SOHBET_OZETI.md): Eski `NeonGame_v6` kod tabanından yayına hazır `Small_Box_Arena` sürümüne kadar alınan tüm tasarım kararlarının, hata düzeltmelerinin ve ön-yayın kod incelemesinin kronolojik özeti.
 - [docs/Group11_Small-Box-Arena.pdf](docs/Group11_Small-Box-Arena.pdf): Revize BİL499 dönem projesi öneri formu.
+- [docs/TEST_VE_SONUCLAR_RAPORU.pdf](docs/TEST_VE_SONUCLAR_RAPORU.pdf) ([Markdown](docs/TEST_VE_SONUCLAR_RAPORU.md)): Otomatik mimari/regresyon testleri, canlı VPS `tc netem` deneyleri ve Wireshark incelemelerini içeren ayrıntılı test ve sonuç raporu.
+- [docs/EKIP_GOREV_VE_DOSYA_REHBERI.pdf](docs/EKIP_GOREV_VE_DOSYA_REHBERI.pdf) ([Markdown](docs/EKIP_GOREV_VE_DOSYA_REHBERI.md)): Proje ekibinin görev paylaşımı ve dosya bazlı sorumluluk rehberi.
+
+## Deney Verileri ve Wireshark Arşivi
+
+Otomatik testler (`npm test`) dışında canlı VPS `tc netem` testleri sırasında kaydedilen ham tarayıcı telemetri dosyalarını (`.csv`), Wireshark paket yakalamalarını (`.pcapng`) ve analiz grafiklerini içeren `test&wireshark` arşivi, dosya boyutunun GitHub deposu için büyük olması nedeniyle bu depoya doğrudan eklenmemiştir.
+
+- **Ham Test ve Wireshark Arşivi (Google Drive):** [test&wireshark Arşivini İndir](https://drive.google.com/file/d/1A3tEEtPvU0R4FEEzXEjxmcFCys503xXL/view?usp=sharing)
+- **Depo İçi Özet ve Yorumlar:** Bu arşive ait tüm deney tabloları, görsel grafikler ve teknik yorumlar için [docs/TEST_VE_SONUCLAR_RAPORU.pdf](docs/TEST_VE_SONUCLAR_RAPORU.pdf) belgesine bakabilirsiniz.
 
 ## Dizin yapısı
 
 ```text
 Small_Box_Arena/
-├── docs/                   # Detaylı proje anlatımı, sohbet özeti ve resmi öneri PDF'i
+├── docs/                   # Proje anlatımı, öneri PDF'i, test/ekip raporları ve ekran görüntüleri
 ├── shared/                 # Sunucu ve tarayıcının ortak kullandığı sabitler, protokol ve 60 Hz fizik
 │   └── physics/            # bumpersPhysics.js, symmetryPhysics.js, showdownPhysics.js
 ├── server/                 # Otoriter Node.js sunucusu (gameLoop, roomManager, lagCompensator)
