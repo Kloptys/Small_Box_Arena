@@ -76,10 +76,15 @@ class WebRtcClientConnection extends ServerClientConnection {
         }
       });
 
-      // Unordered + Unreliable UDP DataChannel (eliminates TCP Head-of-Line blocking)
+      // Unordered + Unreliable UDP DataChannel (eliminates TCP Head-of-Line blocking).
+      // A packet lifetime is used instead of `maxRetransmits: 0`: that option only stops retransmission
+      // of packets that were already sent, so on a slow, jittery path (300 ms +/- 15 ms) the SCTP layer sends
+      // below 60 snapshots/s and the unsent backlog (and RTT) grows without bound. With a lifetime, packets
+      // that wait longer than 40 ms are discarded and the newest snapshot always goes out next. Packets that
+      // were sent and lost are still not retransmitted in time (40 ms is far below the retransmission timer).
       this.dc = this.pc.createDataChannel('game', {
         unordered: true,
-        maxRetransmits: 0
+        maxPacketLifeTime: 40
       });
 
       this.dc.onOpen(() => {

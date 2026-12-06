@@ -6,7 +6,7 @@ Bu belge, Başkent Üniversitesi Bilgisayar Mühendisliği Bölümü **BİL499 B
 
 Small-Box Arena, yüksek hızlı 2B tarayıcı oyunlarında ağ gecikmesi (latency), titreşim (jitter) ve paket kaybının (packet loss) oynanış üzerindeki etkilerini incelemek ve bunları azaltan istemci-sunucu senkronizasyon tekniklerini deneysel olarak doğrulamak için tasarlandı. Sistem yalnızca sürekli gerçek zamanlı aksiyon oyunlarına odaklanır; sıra tabanlı veya durağan oyunlar kapsam dışındadır.
 
-Aynı oyun mantığı ve ortak fizik motoru, tek bir Linux VPS üzerinde iki ayrı dağıtım olarak çalışır. İlk dağıtım tüm trafiği TCP tabanlı **WebSocket** üzerinden, ikinci dağıtım ise gerçek zamanlı oyun paketlerini UDP tabanlı **WebRTC DataChannel** (`unordered: true`, `maxRetransmits: 0`) üzerinden taşır. Bu kurgu sayesinde iki taşıma katmanı arasındaki fark dış etkenlerden arındırılmış biçimde ölçülür. Birincil kıyaslama (benchmark) oyunu **Sumo Bumpers** olarak belirlenmiştir; tüm nicel `netem` ve Wireshark karşılaştırmaları bu oyun üzerinde yürütülür.
+Aynı oyun mantığı ve ortak fizik motoru, tek bir Linux VPS üzerinde iki ayrı dağıtım olarak çalışır. İlk dağıtım tüm trafiği TCP tabanlı **WebSocket** üzerinden, ikinci dağıtım ise gerçek zamanlı oyun paketlerini UDP tabanlı **WebRTC DataChannel** (`unordered: true`, `maxPacketLifeTime: 40`) üzerinden taşır. Bu kurgu sayesinde iki taşıma katmanı arasındaki fark dış etkenlerden arındırılmış biçimde ölçülür. Birincil kıyaslama (benchmark) oyunu **Sumo Bumpers** olarak belirlenmiştir; tüm nicel `netem` ve Wireshark karşılaştırmaları bu oyun üzerinde yürütülür.
 
 | Ekip Üyesi | Öğrenci No | Sorumlu Olduğu Modül | Temel Görevler |
 | :--- | :--- | :--- | :--- |
@@ -39,11 +39,13 @@ Her tick üretildiğinde yayınlanan `tickServerTime` değeri sabit bir sayaçta
 
 | Özellik | WebSocket Sitesi (`PORT=3001`) | WebRTC Sitesi (`PORT=3002`) |
 | :--- | :--- | :--- |
-| Aktarım protokolü | TCP (güvenilir, sıralı) | UDP (`node-datachannel`, `unordered: true`, `maxRetransmits: 0`) |
+| Aktarım protokolü | TCP (güvenilir, sıralı) | UDP (`node-datachannel`, `unordered: true`, `maxPacketLifeTime: 40`) |
 | Kontrol ve sinyalleşme | WebSocket (`/ws`) | WebSocket (`/ws`, yalnızca lobi ve SDP/ICE) |
 | Oyun trafiği | WebSocket (`/ws`) | WebRTC DataChannel (UDP `40000–40100`) |
 | Paket kaybı davranışı | TCP yeniden iletimi ve satır başı tıkanıklığı (HoL) | Kayıp datagram atılır, yeni snapshot beklemeden işlenir |
 | NAT geçişi | Gerekmez (yalnızca TCP) | Genel STUN (`stun:stun.l.google.com:19302`) + açık VPS UDP portları |
+
+**`maxPacketLifeTime` seçimi:** DataChannel, kayıp paketin yeniden gönderilmemesi için `maxRetransmits: 0` yerine `maxPacketLifeTime: 40` (ms) ile açılır. `maxRetransmits: 0` yalnızca gönderilmiş paketin tekrarını engeller; gönderilememiş paketler SCTP kuyruğunda beklemeye devam eder. 300 ms ± 15 ms gecikmede SCTP akış kontrolü saniyede 60 snapshot'tan yavaş gönderdiği için kuyruk ve RTT sınırsız büyür (ölçümde 350 ms'den 5000 ms'nin üzerine çıktı). 40 ms'den uzun bekleyen paket atıldığı için en yeni snapshot her zaman sıradaki olur; %5 kayıpta paketler yine yeniden gönderilmez (RTO 40 ms'den çok uzundur).
 
 **TURN sunucusunun bilinçli olarak eklenmeme nedeni:** Proje öneri formunun 3.3 bölümünde WebRTC sitesinin genel STUN sunucusu ve VPS üzerinde açık sabit UDP port aralığıyla (`40000–40100`) çalışacağı belirtilmiştir. TURN sunucusu trafiği çoğu kısıtlı ağda TCP/TLS üzerinden aktararak UDP ölçümlerini geçersiz kılar. İki taşıma katmanının saf TCP vs. UDP kıyasını bozmamak için TURN eklenmemiştir.
 
