@@ -1,3 +1,4 @@
+// Authors: Mert Cimbar (Owner), Çağan Kırmızı (Contributor - Prediction, Reconciliation & Stale UDP Guard)
 /**
  * Small-Box Arena // Online Game Client: Arena Showdown (Air Hockey, 2-4 Players + Spectator)
  */
@@ -65,6 +66,7 @@ export default class ShowdownClient {
     }
   }
 
+  // [Contributor: Çağan Kırmızı] Guard against stale UDP snapshots, sync puck, and reconcile local paddle
   onServerSnapshot(packet) {
     if (!packet || typeof packet.tick !== 'number') return;
     // Allow mildly reordered UDP snapshots into the interpolation buffer,
@@ -90,6 +92,7 @@ export default class ShowdownClient {
       }
     }
 
+    // [Contributor: Çağan Kırmızı] Rollback and replay unacknowledged paddle inputs
     if (!this.isSpectator && this.localEntity) {
       const authLocal = (packet.entities || []).find((e) => e.id === this.localSlot);
       const ackSeq = packet.ack ? packet.ack[this.localSlot] : 0;
@@ -125,6 +128,7 @@ export default class ShowdownClient {
     }
   }
 
+  // [Contributor: Çağan Kırmızı] Predict local paddle kinematics and transmit redundant inputs
   tick() {
     if (this.paused || this.winner) return;
 
@@ -146,6 +150,7 @@ export default class ShowdownClient {
     this.particles.update();
   }
 
+  // Render hockey rink, goals, paddles, bumpers, puck/DVD disc, and particles
   render() {
     const ctx = this.ctx;
 
@@ -174,6 +179,7 @@ export default class ShowdownClient {
     ctx.strokeRect(12, 12, ARENA_WIDTH - 24, ARENA_HEIGHT - 24);
 
     // Highlight player goal mouths
+    // Draw local predicted paddle and interpolated remote paddles
     for (const slot of this.activeSlots) {
       const z = this.zones[slot];
       if (!z) continue;
@@ -204,6 +210,7 @@ export default class ShowdownClient {
       this.isSpectator ? null : this.localSlot
     );
 
+    // Draw local predicted paddle and interpolated remote paddles
     for (const slot of this.activeSlots) {
       const e = (!this.isSpectator && slot === this.localSlot) ? this.localEntity : entitiesBySlot[slot];
       if (!e) continue;

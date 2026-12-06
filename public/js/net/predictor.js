@@ -1,12 +1,6 @@
-/**
- * Small-Box Arena // Client-Side Prediction & Server Reconciliation Engine (PDF Section 3.2)
- * Stores local input history, immediately predicts local avatar kinematics at 60 Hz,
- * compares against authoritative `SERVER_SNAPSHOT` acks, and performs rollback + re-simulation
- * whenever positional discrepancy exceeds `RECONCILE_SNAP_THRESHOLD`.
- *
- * NOTE: `seq` is strictly monotonic across round resets and restarts so the server never
- * mistakes post-reset inputs for stale packets.
- */
+// Author / Owner: Çağan Kırmızı
+// Predicts local player movement at 60 Hz, reconciles against server acks, and replays unacked inputs.
+// Keeps `seq` strictly increasing across round resets so new inputs are never dropped as stale.
 
 import {
   PREDICTION_BUFFER_SIZE,
@@ -51,10 +45,12 @@ export class ClientPredictor {
       y: localEntity.y
     });
 
+    // Evict oldest prediction entry once ring buffer exceeds capacity
     if (this.history.length > PREDICTION_BUFFER_SIZE) {
       this.history.shift();
     }
 
+    // Slice latest redundant unacknowledged inputs to survive UDP packet drops
     const recentInputs = this.history.slice(-REDUNDANT_INPUT_COUNT).map((h) => ({
       seq: h.seq,
       tick: h.tick,
@@ -90,6 +86,7 @@ export class ClientPredictor {
     const prevRenderX = localEntity.x;
     const prevRenderY = localEntity.y;
 
+    // Reset to authoritative state and replay every unacknowledged input deterministically
     applyAuthStateFn(localEntity, authEntity);
     for (const unacked of this.history) {
       replayStepFn(localEntity, unacked.mask, unacked.aim, unacked.tick);
@@ -103,6 +100,7 @@ export class ClientPredictor {
       return;
     }
 
+    // Record major drift snaps (>threshold) or smoothly blend minor prediction error
     if (discrepancyPx > RECONCILE_SNAP_THRESHOLD) {
       if (countSnap && (ackIndex !== -1 || discrepancyPx > RECONCILE_SNAP_THRESHOLD * 1.5)) {
         diagnostics.recordReconciliationSnap(discrepancyPx);

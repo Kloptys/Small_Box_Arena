@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Small-Box Arena // Environment A: Local Loopback (lo) Network Emulation Script (PDF Section 5.1)
+# Author / Owner: Furkan Çelik
+# Applies delay, jitter, and packet loss to local loopback (lo) traffic for offline testing.
 # Usage:
 #   sudo ./scripts/netem-local.sh status
 #   sudo ./scripts/netem-local.sh reset
@@ -15,10 +16,12 @@ set -euo pipefail
 IFACE="${NETEM_IFACE:-lo}"
 CMD="${1:-status}"
 
+# Remove active root qdisc emulation rule if present
 clear_netem() {
   tc qdisc del dev "$IFACE" root 2>/dev/null || true
 }
 
+# Apply requested network emulation preset or custom parameters to loopback
 case "$CMD" in
   status)
     tc qdisc show dev "$IFACE"

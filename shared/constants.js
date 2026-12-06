@@ -1,3 +1,4 @@
+// Authors: Emre Eken (Owner), Çağan Kırmızı (Support), Mert Cimbar (Support)
 /**
  * Small-Box Arena // Shared Engine & Network Constants
  * Shared identically between the Node.js Authoritative Server and Browser Clients.
@@ -59,6 +60,7 @@ export const INPUT_BITS = {
   ACTION: 1 << 4  // 16
 };
 
+// [Contributor: Çağan Kırmızı] Redundant inputs per packet & client prediction / reconciliation thresholds
 // Redundant unacknowledged inputs per CLIENT_INPUT packet
 export const REDUNDANT_INPUT_COUNT = 6;
 
@@ -67,12 +69,14 @@ export const PREDICTION_BUFFER_SIZE = 128;
 export const RECONCILE_SNAP_THRESHOLD = 2.5;
 export const RECONCILE_SMOOTH_FACTOR = 0.35;
 
+// [Contributor: Mert Cimbar] Remote entity Hermite interpolation window bounds
 // Remote Entity Interpolation Parameters (50-100 ms window)
 export const INTERP_DELAY_MS = 75;
 export const INTERP_MIN_MS = 50;
 export const INTERP_MAX_MS = 100;
 export const SNAPSHOT_BUFFER_SIZE = 60;
 
+// [Contributor: Çağan Kırmızı] Server state-rewind history bounds for lag compensation
 // Server-Side Lag Compensation / State Rewind Parameters (200-250 ms history)
 export const LAG_COMP_MAX_REWIND_MS = 250;
 export const LAG_COMP_HISTORY_TICKS = 20;
@@ -80,6 +84,7 @@ export const LAG_COMP_HISTORY_TICKS = 20;
 // Ping / Diagnostics Interval
 export const PING_INTERVAL_MS = 500;
 
+// Online authoritative game catalog defining player limits and lobby metadata
 // Unified Game Catalog (All Online Authoritative, Auto Player Count + Spectator Support)
 export const GAMES_CATALOG = {
   bumpers: {

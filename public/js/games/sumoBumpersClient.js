@@ -1,3 +1,4 @@
+// Authors: Mert Cimbar (Owner), Çağan Kırmızı (Contributor - Prediction, Reconciliation, Stale UDP Guard & Dash LagComp)
 /**
  * Small-Box Arena // Online Game Client: Sumo Bumpers (Supports Active Play & Spectator Mode)
  */
@@ -49,8 +50,10 @@ export default class SumoBumpersClient {
     this.paused = false;
     this.winner = null;
     this.scores = {};
+    // Initialize round score counters per active slot
     for (const s of this.activeSlots) this.scores[s] = 0;
 
+    // Create local entity for client prediction unless connected as spectator
     if (!this.isSpectator) {
       const spawns = getSpawnPositions(this.activeSlots, this.mods);
       const [lx, ly] = spawns[this.localSlot] || [ARENA_CENTER_X, ARENA_CENTER_Y];
@@ -66,6 +69,7 @@ export default class SumoBumpersClient {
     this.blackHolePulse = 0;
   }
 
+  // [Contributor: Çağan Kırmızı] Process incoming snapshot with unordered UDP guard and reconciliation
   onServerSnapshot(packet) {
     if (!packet || typeof packet.tick !== 'number') return;
     // Allow mildly reordered UDP snapshots into the interpolation buffer,
@@ -80,6 +84,7 @@ export default class SumoBumpersClient {
     const wasRoundEnded = this.roundEnded;
     if (packet.arena) this.roundEnded = Boolean(packet.arena.roundEnded);
 
+    // [Contributor: Çağan Kırmızı] Rollback and replay unacked inputs against authoritative local state
     if (!this.isSpectator && this.localEntity) {
       const authLocal = (packet.entities || []).find((e) => e.id === this.localSlot);
       const ackSeq = packet.ack ? packet.ack[this.localSlot] : 0;
@@ -127,7 +132,9 @@ export default class SumoBumpersClient {
     }
   }
 
+  // Play audio/particle feedback for server simulation and lag-comp events
   _handleEvents(events) {
+    // Handle each gameplay event received in snapshot
     for (const ev of events) {
       if (ev.kind === 'boost') {
         audio.playBoost();
@@ -161,6 +168,7 @@ export default class SumoBumpersClient {
     return stepBumperEntity(ent, mask, this.mods, tick, null);
   }
 
+  // [Contributor: Çağan Kırmızı] Advance local 60 Hz prediction, send redundant inputs, and emit dash ACTION_EVENT
   tick() {
     if (this.paused || this.winner) return;
 
@@ -181,6 +189,7 @@ export default class SumoBumpersClient {
         );
       }
 
+      // [Contributor: Çağan Kırmızı] Send viewTime dash event targeting nearest opponent in interpolated view
       if (stepResult && stepResult.triggeredBoost && this.transport) {
         let closestSlot = null;
         let closestDist = Infinity;
@@ -209,6 +218,7 @@ export default class SumoBumpersClient {
     this.particles.update();
   }
 
+  // Draw arena disk, hazards, local/interpolated crafts, and particles
   render() {
     const ctx = this.ctx;
 
@@ -277,6 +287,7 @@ export default class SumoBumpersClient {
       this.isSpectator ? null : this.localSlot
     );
 
+    // Combine local predicted craft with interpolated remote peers and draw survivors
     for (const slot of this.activeSlots) {
       let c = null;
       if (!this.isSpectator && slot === this.localSlot && this.localEntity) {
@@ -317,6 +328,7 @@ export default class SumoBumpersClient {
     this.particles.draw(ctx);
   }
 
+  // Render a single bumper craft with shield pulse, heading dot, label, and boost bar
   _drawCraft(ctx, c) {
     const baseColor = PLAYER_COLORS[c.id] || '#3b82f6';
     const lightColor = PLAYER_COLORS_LIGHT[c.id] || '#93c5fd';

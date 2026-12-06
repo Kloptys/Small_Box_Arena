@@ -1,3 +1,4 @@
+// Author / Owner: Berke Arslan
 /**
  * Small-Box Arena // Unified Client Transport Layer (WebSocket TCP vs. WebRTC UDP DataChannel)
  */
@@ -43,6 +44,7 @@ export class TransportClient {
     this.onDisconnect = null;
   }
 
+  // Query /api/info for server transport mode (ws/webrtc) and STUN servers
   async detectSiteInfo() {
     try {
       const res = await fetch('/api/info');
@@ -60,11 +62,13 @@ export class TransportClient {
     return this.siteTransport;
   }
 
+  // Build WS or WSS signaling endpoint matching current page origin
   getWsUrl() {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${window.location.host}/ws`;
   }
 
+  // Open WebSocket signaling connection and join or host a lobby
   connectAndJoin({ roomCode = '', create = false }) {
     this.disconnect(true);
     this._emitStatus('Connecting...', 'muted');
@@ -103,6 +107,7 @@ export class TransportClient {
     };
   }
 
+  // Request lobby color or spectator role switch
   claimRole(role) {
     if (!this.isConnected) return;
     this.send({
@@ -112,6 +117,7 @@ export class TransportClient {
     });
   }
 
+  // Route parsed control or game packet from WebSocket or DataChannel
   async _dispatchIncoming(packet) {
     switch (packet.type) {
       case PACKET_TYPES.ROOM_STATE: {
@@ -191,6 +197,7 @@ export class TransportClient {
     }
   }
 
+  // Initialize WebRTC PeerConnection from server SDP offer and wire DataChannel handlers
   async _setupWebRtcFromOffer(offer) {
     this._closePeerConnection();
     this._remoteDescSet = false;
@@ -253,6 +260,7 @@ export class TransportClient {
     await this.pc.setRemoteDescription(new RTCSessionDescription(offer));
     this._remoteDescSet = true;
 
+    // Drain early remote ICE candidates once remote SDP description is ready
     while (this._pendingRemoteCandidates.length > 0) {
       const c = this._pendingRemoteCandidates.shift();
       try {
@@ -275,6 +283,7 @@ export class TransportClient {
     );
   }
 
+  // Route control packets via WS and real-time packets via UDP DataChannel when ready
   send(packetObj) {
     if (isControlPacket(packetObj.type) || this.siteTransport === 'ws') {
       return this._sendWsRaw(packetObj);
@@ -297,6 +306,7 @@ export class TransportClient {
     return false;
   }
 
+  // Send serialized packet over WebSocket and record TX telemetry
   _sendWsRaw(packetObj) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     const raw = JSON.stringify(packetObj);
@@ -305,6 +315,7 @@ export class TransportClient {
     return true;
   }
 
+  // Periodically transmit PING packets for RTT, jitter, and clock-offset tracking
   _startPingLoop() {
     this._stopPingLoop();
     this._pingInterval = setInterval(() => {
@@ -321,6 +332,7 @@ export class TransportClient {
     }
   }
 
+  // Close DataChannel and RTCPeerConnection handles
   _closePeerConnection() {
     this.isDataChannelOpen = false;
     try {
@@ -360,6 +372,7 @@ export class TransportClient {
     }
   }
 
+  // Cleanly tear down transport connections and notify disconnect listeners
   disconnect(silent = false) {
     this._stopPingLoop();
     this._closePeerConnection();

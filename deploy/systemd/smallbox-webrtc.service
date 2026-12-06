@@ -1,7 +1,9 @@
+# Author / Owner: Berke Arslan
 [Unit]
 Description=Small-Box Arena Authoritative Server — WebRTC DataChannel (UDP) Site
 After=network.target
 
+# Runs WebRTC UDP DataChannel site (ports 40000-40100) under restricted user
 [Service]
 Type=simple
 User=smallbox

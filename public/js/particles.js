@@ -1,3 +1,4 @@
+// Author / Owner: Mert Cimbar
 /**
  * Small-Box Arena // Client Input, Particle VFX & Screen Shake Utilities
  */
@@ -7,12 +8,14 @@ import { Vector2D } from '../../shared/math2d.js';
 
 export { Vector2D };
 
+// Tracks keyboard & gamepad inputs into bitmasks while stamping I2R timing
 export class InputController {
   constructor() {
     this.keys = {};
     this.gameActive = false;
     this.lastInputEventPerfMs = 0;
 
+    // Track key presses, stamp first press time, and block page scrolling during play
     window.addEventListener('keydown', (e) => {
       if (!this.keys[e.code]) {
         this.lastInputEventPerfMs = performance.now();
@@ -72,6 +75,7 @@ export class InputController {
     return mask;
   }
 
+  // Map first connected gamepad axes and face buttons into WASD/Space keys
   pollGamepads() {
     const gamepads = navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = gamepads[0];
@@ -116,17 +120,20 @@ export class Particle {
   }
 }
 
+// Manages pooled explosion and exhaust trail particles
 export class ParticleSystem {
   constructor() {
     this.particles = [];
   }
 
+  // Emit radial burst of particles at impact coordinates
   spawnExplosion(x, y, color, count = 20, speedScale = 1, gravity = 0) {
     for (let i = 0; i < count; i++) {
       this.particles.push(new Particle(x, y, color, speedScale, gravity));
     }
   }
 
+  // Emit subtle movement trail behind dashing entities or projectiles
   spawnTrail(x, y, color, count = 1) {
     for (let i = 0; i < count; i++) {
       const p = new Particle(x, y, color, 0.18, 0);
@@ -151,6 +158,7 @@ export class ParticleSystem {
   }
 }
 
+// Trigger brief CSS shake animation on impact or elimination
 export function triggerScreenShake() {
   const container = document.getElementById('app-container');
   if (!container) return;

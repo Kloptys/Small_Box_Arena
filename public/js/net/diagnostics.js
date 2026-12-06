@@ -1,8 +1,5 @@
-/**
- * Small-Box Arena // Network Diagnostics, Bandwidth Profiler & Trial Recorder (PDF Section 5)
- * Tracks RTT, Jitter, KB/s, Packets/s, Reconciliation Snaps/min, Input-to-Render Latency,
- * Server Clock Offset, and exports CSV/JSON summaries for netem test scenarios.
- */
+// Authors: Furkan Çelik (Owner), Selin Koç (Contributor - Bandwidth & PPS Counters), Çağan Kırmızı (Contributor - LagComp & Tick Gate)
+// Measures RTT, jitter, bandwidth (KB/s, pps), snaps/min, input latency, and exports CSV logs.
 
 export class NetworkDiagnostics {
   constructor() {
@@ -28,7 +25,7 @@ export class NetworkDiagnostics {
     this.txPps = 0;
     this.rxPps = 0;
 
-    // Playability Metrics (PDF Section 5.2)
+    // Playability metrics
     this.totalSnaps = 0;
     this.snapTimestamps = []; // Rolling 60-second window for snaps/min
     this.lastSnapErrorPx = 0;
@@ -43,6 +40,7 @@ export class NetworkDiagnostics {
     this.trialSnapCountStart = 0;
   }
 
+  // Clear per-match telemetry counters on new match or exit
   resetSessionMetrics() {
     this.totalSnaps = 0;
     this.snapTimestamps = [];
@@ -51,18 +49,21 @@ export class NetworkDiagnostics {
     this.serverTick = 0;
   }
 
+  // [Contributor: Selin Koç] Accumulate outbound byte/packet counts into 1s window
   recordTx(byteLen) {
     this._txBytesAcc += byteLen;
     this._txPktsAcc += 1;
     this._rollWindowIfNeeded();
   }
 
+  // [Contributor: Selin Koç] Accumulate inbound byte/packet counts into 1s window
   recordRx(byteLen) {
     this._rxBytesAcc += byteLen;
     this._rxPktsAcc += 1;
     this._rollWindowIfNeeded();
   }
 
+  // Flush 1-second bandwidth/packet rates and append trial CSV row when recording
   _rollWindowIfNeeded() {
     const now = performance.now();
     const elapsedSec = (now - this._winStartMs) / 1000;
@@ -94,6 +95,7 @@ export class NetworkDiagnostics {
     }
   }
 
+  // Compute EMA RTT, RFC 3550 jitter, and smoothed server clock offset from PONG
   onPong(sendTimePerfMs, serverTimeMs) {
     const now = performance.now();
     const sampleRtt = Math.max(0, now - sendTimePerfMs);
@@ -120,6 +122,7 @@ export class NetworkDiagnostics {
     }
   }
 
+  // [Contributor: Çağan Kırmızı] Monotonic snapshot tick guard & fallback clock init
   /**
    * Updates clock sync passively from incoming SERVER_SNAPSHOT timestamps if PONG hasn't arrived yet.
    */
@@ -137,6 +140,7 @@ export class NetworkDiagnostics {
     return performance.now() + this.clockOffsetMs;
   }
 
+  // [Contributor: Çağan Kırmızı] Log reconciliation snap (>threshold) within sliding 60s window
   recordReconciliationSnap(errorPx) {
     const now = performance.now();
     this.totalSnaps++;
@@ -157,6 +161,7 @@ export class NetworkDiagnostics {
     return this.snapTimestamps.length;
   }
 
+  // Return smoothed time between keydown and first rendered frame
   recordInputRendered(lastInputEventPerfMs) {
     if (lastInputEventPerfMs > 0) {
       const delta = performance.now() - lastInputEventPerfMs;
@@ -168,6 +173,7 @@ export class NetworkDiagnostics {
     }
   }
 
+  // Begin capturing 1 Hz telemetry rows for CSV export
   startTrialRecording() {
     this.recording = true;
     this.trialStartTime = performance.now();
@@ -175,6 +181,7 @@ export class NetworkDiagnostics {
     this.trialSnapCountStart = this.totalSnaps;
   }
 
+  // Stop trial recording and download formatted CSV with # summary metadata header
   stopAndExportTrialCsv(scenarioLabel = 'trial') {
     this.recording = false;
     const durationSec = Math.max(1, (performance.now() - this.trialStartTime) / 1000);

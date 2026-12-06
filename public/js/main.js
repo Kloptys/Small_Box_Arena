@@ -1,3 +1,4 @@
+// Authors: Selin Koç (Owner), Mert Cimbar (Contributor - High-DPI Render Loop & Interp Slider), Furkan Çelik (Contributor - F3 Diagnostics & CSV Log), Çağan Kırmızı (Contributor - Monotonic seqCounter)
 /**
  * Small-Box Arena // Lobby-Only Frontend Controller
  * Flow: Landing (Host / Join) -> Main Dashboard (Players/Color/Spectator Roster + Game Selection Menu) -> Arena
@@ -19,6 +20,7 @@ import SumoBumpersClient from './games/sumoBumpersClient.js';
 import SymmetryClashClient from './games/symmetryClashClient.js';
 import ShowdownClient from './games/showdownClient.js';
 
+// Coordinates landing UI, lobby roster, match lifecycle, and fixed-step render loop
 class SmallBoxArenaApp {
   constructor() {
     this.input = new InputController();
@@ -26,7 +28,7 @@ class SmallBoxArenaApp {
     this.activeGameKey = null;
     this.pendingGameKey = null;
     this.activeMatchSignature = null;
-    // Monotonic page-lifetime input sequence counter (never resets across rounds/restarts)
+    // [Contributor: Çağan Kırmızı] Monotonic page-lifetime input sequence counter (never resets across rounds/restarts)
     this.seqCounter = {
       value: 0,
       next() {
@@ -41,6 +43,7 @@ class SmallBoxArenaApp {
     this.startLoop();
   }
 
+  // Cache all landing, lobby, modal, arena, and F3 diagnostics DOM elements
   initDOM() {
     // Landing Screen
     this.entryScreen = document.getElementById('entry-screen');
@@ -163,7 +166,9 @@ class SmallBoxArenaApp {
     }
   }
 
+  // Wire landing/lobby inputs, host launch modal, audio toggles, and F3 diagnostics controls
   bindEvents() {
+    // Unlock Web Audio API cleanly on the first synchronous user interaction
     const unlockAudio = () => {
       audio.resume();
       window.removeEventListener('click', unlockAudio, { capture: true });
@@ -179,6 +184,7 @@ class SmallBoxArenaApp {
       transportClient.connectAndJoin({ create: true });
     });
 
+    // Auto-advance and paste support for the 4-digit lobby code inputs
     this.codeInputs.forEach((inp, idx) => {
       inp.addEventListener('input', (e) => {
         const val = e.target.value.replace(/\D/g, '');
@@ -248,6 +254,7 @@ class SmallBoxArenaApp {
     });
 
     // Game Cards (Host only; warns if active player count is below min or above max)
+    // Handle host-only game card clicks with min/max active player checks
     this.gameCards.forEach((card) => {
       card.addEventListener('click', () => {
         if (!transportClient.isHost) return;
@@ -346,6 +353,7 @@ class SmallBoxArenaApp {
       }
     });
 
+    // [Contributor: Furkan Çelik / Mert Cimbar] F3 overlay toggle, interp delay slider, and CSV logger
     // Developer-only Diagnostics Shortcut (F3)
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F3') {
@@ -373,6 +381,7 @@ class SmallBoxArenaApp {
     });
   }
 
+  // Toggle applicable game modifiers inside host launch modal
   configureModifiersForGame(gameKey) {
     // Reset all checkboxes
     this.modTurbo.checked = false;
@@ -408,6 +417,7 @@ class SmallBoxArenaApp {
     }
   }
 
+  // Populate active players/spectators preview and open host launch modal
   openLaunchModal(gameKey) {
     const meta = GAMES_CATALOG[gameKey];
     if (!meta) return;
@@ -433,6 +443,7 @@ class SmallBoxArenaApp {
     this.launchModal.classList.remove('hidden');
   }
 
+  // Connect transport callbacks for errors, room state transitions, snapshots, and disconnects
   bindNetworkCallbacks() {
     transportClient.onErrorPacket = (pkt) => {
       const msg = pkt.message || pkt.code || 'Connection error';
@@ -487,6 +498,7 @@ class SmallBoxArenaApp {
     };
   }
 
+  // Update left sidebar color slots, spectator chips, and current player summary
   renderLobbyRoster(pkt) {
     const members = pkt.members || [];
     const myId = pkt.memberId;
@@ -548,11 +560,13 @@ class SmallBoxArenaApp {
       (spectators.length > 0 ? ` · ${spectators.length} Spectator${spectators.length === 1 ? '' : 's'}` : '');
   }
 
+  // Enable or lock game cards and arena host buttons based on host role and player count
   updateHostPermissionsUI(isHost, activeCount) {
     // Guests always see all games greyed out and unclickable
     this.gameGrid.classList.toggle('guest-locked', !isHost);
     this.guestNotice.classList.toggle('hidden', isHost);
 
+    // Handle host-only game card clicks with min/max active player checks
     this.gameCards.forEach((card) => {
       const btn = card.querySelector('.card-play-btn');
       const meta = GAMES_CATALOG[card.dataset.game];
@@ -593,6 +607,7 @@ class SmallBoxArenaApp {
     this.btnMenuReturn.classList.toggle('hidden', !isHost);
   }
 
+  // Instantiate selected game client, reset metrics, and switch UI to arena screen
   startOnlineMatch(pkt) {
     if (this.activeGame?.cleanup) this.activeGame.cleanup();
     diagnostics.resetSessionMetrics();
@@ -672,6 +687,7 @@ class SmallBoxArenaApp {
     this.victoryOverlay.classList.remove('hidden');
   }
 
+  // [Contributor: Furkan Çelik] Refresh visible F3 metrics overlay text
   updateDiagnosticsDOM() {
     if (this.diagOverlay.classList.contains('hidden')) return;
     this.diagChannel.textContent = diagnostics.channelStatus;
@@ -684,11 +700,13 @@ class SmallBoxArenaApp {
     this.diagLagComp.textContent = String(diagnostics.lagCompHits);
   }
 
+  // [Contributor: Mert Cimbar] Fixed 60 Hz simulation + DPR-aware Canvas render loop
   startLoop() {
     let lastTime = performance.now();
     let accumulator = 0;
     let diagUiCounter = 0;
 
+    // Resize backing buffer to DPR, step fixed 60 Hz ticks, render scene, and refresh HUD
     const frame = (now) => {
       const dt = Math.min(100, now - lastTime);
       lastTime = now;
@@ -709,6 +727,7 @@ class SmallBoxArenaApp {
           }
         }
 
+        // Run fixed 16.67 ms game simulation ticks while caught up with frame delta
         while (accumulator >= TICK_DT_MS) {
           if (!this.activeGame.paused) {
             this.activeGame.tick();

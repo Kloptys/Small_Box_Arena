@@ -1,3 +1,4 @@
+/* Authors: Selin Koç (Owner), Mert Cimbar (Contributor - Screen Shake Animation), Furkan Çelik (Contributor - F3 Diagnostics Styles) */
 /* ==========================================================================
    SMALL-BOX ARENA // CLEAN MODERN PRIMARY-COLOR DESIGN SYSTEM
    ========================================================================== */
@@ -63,6 +64,7 @@ html, body {
   display: none !important;
 }
 
+/* [Contributor: Mert Cimbar] Subtle screen shake keyframe animation on impact */
 /* Subtle screen shake on impact */
 .shake-active {
   animation: screenShake 0.3s ease-in-out;
@@ -1000,6 +1002,7 @@ kbd {
   color: var(--text-primary);
 }
 
+/* [Contributor: Furkan Çelik] Hidden F3 developer telemetry overlay styles */
 /* ==========================================================================
    HIDDEN DEVELOPER DIAGNOSTICS OVERLAY (F3 ONLY — NOT VISIBLE BY DEFAULT)
    ========================================================================== */
@@ -1057,6 +1060,7 @@ kbd {
   color: var(--text-muted);
 }
 
+/* Responsive single-column collapse for smaller screens */
 /* Responsive */
 @media (max-width: 960px) {
   .entry-cards {

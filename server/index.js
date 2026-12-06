@@ -1,3 +1,4 @@
+// Authors: Emre Eken (Owner), Berke Arslan (Contributor - Dual-Transport Mode & ICE Config)
 /**
  * Small-Box Arena // Authoritative Server Entrypoint
  * Supports launching identically configured WebSocket (TCP) and WebRTC DataChannel (UDP) sites:
@@ -19,11 +20,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 
+// Extract --key=value flag from process arguments
 function parseCliArg(prefix) {
   const match = process.argv.find((a) => a.startsWith(prefix));
   return match ? match.slice(prefix.length) : undefined;
 }
 
+// Create Express, HTTP server, RoomManager, 60 Hz GameLoop, and active transport server
 export function createSmallBoxServer({
   transportMode = parseCliArg('--transport=') || process.env.TRANSPORT_MODE || 'ws',
   port = Number(parseCliArg('--port=') || process.env.PORT || 3000)
@@ -37,6 +40,7 @@ export function createSmallBoxServer({
   app.use('/shared', express.static(path.join(ROOT_DIR, 'shared')));
   app.use(express.static(path.join(ROOT_DIR, 'public')));
 
+  // [Contributor: Berke Arslan] Parse STUN URLs and normalize ws/webrtc transport selection
   const stunList = (process.env.STUN_SERVERS || 'stun:stun.l.google.com:19302')
     .split(',')
     .map((s) => s.trim())
@@ -45,6 +49,7 @@ export function createSmallBoxServer({
   let gameLoop = null;
   let roomManager = null;
 
+  // Expose transport mode, tick rate, and ICE servers to clients
   app.get('/api/info', (_req, res) => {
     res.json({
       name: 'Small-Box Arena',
@@ -64,6 +69,7 @@ export function createSmallBoxServer({
 
   roomManager = new RoomManager(normalizedMode, () => gameLoop.nowMs());
 
+  // [Contributor: Berke Arslan] Instantiate identical game server over WebSocket or WebRTC transport
   const TransportClass = normalizedMode === 'webrtc' ? WebRtcTransportServer : WsTransportServer;
   const transportServer = new TransportClass(httpServer, {
     onConnect: () => {},
@@ -85,6 +91,7 @@ export function createSmallBoxServer({
     gameLoop,
     transportMode: normalizedMode,
     port,
+    // Start HTTP listener and begin 60 Hz authoritative tick loop
     start() {
       return new Promise((resolve) => {
         httpServer.listen(port, '0.0.0.0', () => {
@@ -99,6 +106,7 @@ export function createSmallBoxServer({
         });
       });
     },
+    // Stop tick scheduler, active connections, and HTTP server
     async stop() {
       gameLoop.stop();
       transportServer.close();

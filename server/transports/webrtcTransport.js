@@ -1,10 +1,6 @@
-/**
- * Small-Box Arena // WebRTC DataChannel (UDP) Transport Pipeline (PDF Section 3.3)
- * Uses WebSocket strictly for room management & SDP/ICE signaling (`JOIN_ROOM`, `ROOM_STATE`, `RTC_SIGNAL`).
- * Uses `node-datachannel` as an authoritative server WebRTC endpoint configured with
- * `unordered: true, maxRetransmits: 0` (UDP datagram semantics, zero Head-of-Line blocking)
- * for all real-time game traffic (`CLIENT_INPUT`, `SERVER_SNAPSHOT`, `ACTION_EVENT`, `PING`/`PONG`).
- */
+// Author / Owner: Berke Arslan
+// WebRTC server transport: handles room signaling over WebSocket and sends real-time game data
+// over an unordered, unreliable UDP DataChannel (no Head-of-Line blocking).
 
 import { WebSocketServer } from 'ws';
 import nodeDataChannel from 'node-datachannel';
@@ -21,6 +17,7 @@ const DEFAULT_ICE_SERVERS = (process.env.STUN_SERVERS || 'stun:stun.l.google.com
 const UDP_PORT_MIN = Number(process.env.UDP_PORT_MIN || 40000);
 const UDP_PORT_MAX = Number(process.env.UDP_PORT_MAX || 40100);
 
+// Per-client WebRTC peer + unreliable UDP DataChannel connection
 class WebRtcClientConnection extends ServerClientConnection {
   constructor(id, ws, onGamePacket) {
     super(id, ws, 'webrtc');
@@ -32,6 +29,7 @@ class WebRtcClientConnection extends ServerClientConnection {
     this.onGamePacket = onGamePacket;
   }
 
+  // Create PeerConnection, bind UDP DataChannel, and return local SDP offer
   async prepareRoomOffer() {
     this.closePeer();
     this.roomStateSent = false;
@@ -96,6 +94,7 @@ class WebRtcClientConnection extends ServerClientConnection {
         this.dcOpen = false;
       });
 
+      // Enforce rate limit, parse packet, and dispatch DataChannel message
       this.dc.onMessage((msg) => {
         const rawStr = typeof msg === 'string' ? msg : Buffer.from(msg).toString('utf8');
         const byteLen = Buffer.byteLength(rawStr, 'utf8');
@@ -117,14 +116,17 @@ class WebRtcClientConnection extends ServerClientConnection {
     });
   }
 
+  // Flush queued local ICE candidates once ROOM_STATE reaches the client
   onRoomStateSent() {
     this.roomStateSent = true;
+    // Drain candidates collected before initial SDP offer response
     while (this.pendingLocalCandidates.length > 0) {
       const ice = this.pendingLocalCandidates.shift();
       this.sendControl(buildRtcSignalPacket({ ice }));
     }
   }
 
+  // Apply remote SDP answer or ICE candidate received via WebSocket signaling
   handleRtcSignal(packet) {
     if (!this.pc) return;
     try {
@@ -139,10 +141,12 @@ class WebRtcClientConnection extends ServerClientConnection {
     }
   }
 
+  // Return true once UDP DataChannel is open for snapshots and inputs
   isGameChannelReady() {
     return Boolean(this.dc && this.dcOpen && this.dc.isOpen());
   }
 
+  // Send JSON packet over unreliable DataChannel and update byte/packet counters
   sendGame(packetObj) {
     if (!this.isGameChannelReady()) return false;
     try {
@@ -158,6 +162,7 @@ class WebRtcClientConnection extends ServerClientConnection {
     }
   }
 
+  // Tear down DataChannel and PeerConnection resources
   closePeer() {
     this.dcOpen = false;
     try {
@@ -184,6 +189,7 @@ class WebRtcClientConnection extends ServerClientConnection {
   }
 }
 
+// WebRTC signaling server managing WebSocket control + UDP game peers
 export class WebRtcTransportServer {
   constructor(httpServer, { onConnect, onPacket, onDisconnect }) {
     this.mode = 'webrtc';
@@ -196,6 +202,7 @@ export class WebRtcTransportServer {
       maxPayload: MAX_WS_PAYLOAD_BYTES
     });
 
+    // Accept signaling WebSocket connection for each joining player
     this.wss.on('connection', (ws) => {
       const clientId = `rtc-${this.nextClientId++}`;
       const conn = new WebRtcClientConnection(clientId, ws, onPacket);
@@ -243,7 +250,9 @@ export class WebRtcTransportServer {
     });
   }
 
+  // Close all WebRTC peers/sockets and terminate signaling server
   close() {
+    // Clean up every active WebRTC client session
     for (const conn of this.clients.values()) {
       conn.cleanup();
     }

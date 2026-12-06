@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Small-Box Arena // Wireshark / tcpdump Packet Capture & Bandwidth Audit Helper (PDF Section 5.2)
-# Captures a fixed-duration session (default 60s) for either the WebSocket (TCP) site or WebRTC (UDP) site.
+# Author / Owner: Selin Koç
+# Records WS or WebRTC packets with tcpdump for Wireshark inspection and throughput checks.
 #
 # Usage:
 #   sudo ./scripts/capture-traffic.sh ws lo 60 ws_loss5_trial1
@@ -21,6 +21,7 @@ mkdir -p "$OUT_DIR"
 
 PCAP_FILE="${OUT_DIR}/${SITE}_${LABEL}_$(date +%Y%m%d_%H%M%S).pcap"
 
+# Select site-specific BPF capture filter for WebSocket or WebRTC traffic
 if [ "$SITE" = "ws" ]; then
   BPF="tcp port 3001 or tcp port 443"
 elif [ "$SITE" = "webrtc" ]; then
@@ -34,6 +35,7 @@ echo "[capture] Recording $SITE traffic on $IFACE for ${DURATION_SEC}s -> $PCAP_
 timeout "$DURATION_SEC" tcpdump -i "$IFACE" -nn -s 0 -w "$PCAP_FILE" "$BPF" || true
 echo "[capture] Saved $PCAP_FILE"
 
+# Print optional capinfos packet/throughput summary if Wireshark CLI tools exist
 if command -v capinfos >/dev/null 2>&1; then
   echo "--- Throughput Summary (capinfos) ---"
   capinfos -d -c -s -y -z "$PCAP_FILE"

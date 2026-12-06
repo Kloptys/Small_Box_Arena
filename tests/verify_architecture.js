@@ -1,3 +1,4 @@
+// Authors: Çağan Kırmızı, Emre Eken, Berke Arslan, Mert Cimbar, Selin Koç, Furkan Çelik
 /**
  * Small-Box Arena // Automated End-to-End Architecture & Protocol Verification Suite
  * Validates:
@@ -49,10 +50,12 @@ import SymmetryClashClient from '../public/js/games/symmetryClashClient.js';
 
 const { PeerConnection } = nodeDataChannel;
 
+// Pause helper for async network handshake and timing checks
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+// Lightweight mock 2D canvas element for headless Node tests
 function createMockCanvas() {
   return {
     style: {},
@@ -63,6 +66,7 @@ function createMockCanvas() {
   };
 }
 
+// Lightweight mock input controller returning idle bitmasks
 function createMockInput() {
   return {
     lastInputEventPerfMs: 0,
@@ -70,6 +74,7 @@ function createMockInput() {
   };
 }
 
+// [Author: Çağan Kırmızı] Test [1/8]: Client prediction, rollback-replay, monotonic seq & stale UDP guard
 async function testPredictionReconciliationAndStaleSnapshots() {
   console.log('▶ [1/8] Testing Deterministic Prediction, Monotonic Seq & Stale WebRTC Snapshot Guard...');
   diagnostics.resetSessionMetrics();
@@ -213,6 +218,7 @@ async function testPredictionReconciliationAndStaleSnapshots() {
   console.log('  ✔ Monotonic prediction seq, rollback-replay & stale WebRTC snapshot guard verified.');
 }
 
+// [Author: Mert Cimbar] Test [2/8]: Cubic Hermite interpolation over 50-100 ms buffer
 async function testEntityInterpolation() {
   console.log('▶ [2/8] Testing 50-100 ms Hermite Entity Interpolation...');
   const interp = new EntityInterpolator(75);
@@ -234,6 +240,7 @@ async function testEntityInterpolation() {
   console.log('  ✔ Hermite remote entity interpolation verified.');
 }
 
+// [Authors: Çağan Kırmızı (Dash Sync & Anti-Cheat), Selin Koç (Symmetry Hitbox & Draw)] Test [3/8]
 async function testBumpersDashAntiCheatAndSymmetryClash() {
   console.log('▶ [3/8] Testing Real BumpersSession Dash Ordering, Hold-Key Anti-Cheat & Symmetry Clash...');
 
@@ -360,6 +367,7 @@ async function testBumpersDashAntiCheatAndSymmetryClash() {
   assert.equal(fireEvs.some((e) => e.kind === 'projectileHit'), false, 'Must NOT hit instantly on click');
   assert.equal(symHit.entities.p2.dead, false, 'Target must stay alive while bolt is flying');
 
+  // Step ticks until bolt impact triggers knockback and subsequent elimination
   let hitTick = -1;
   let deathTick = -1;
   for (let t = 1; t <= 60; t++) {
@@ -387,6 +395,7 @@ async function testBumpersDashAntiCheatAndSymmetryClash() {
   const aimAtOldP2 = Math.atan2(oldP2Y - symDodge.entities.p1.y, oldP2X - symDodge.entities.p1.x);
   stepSymmetryWorld(symDodge, { p1: { mask: INPUT_BITS.ACTION, aim: aimAtOldP2 } });
 
+  // Advance world while target orbits away to verify projectile misses old spot
   let boltPassedOldPos = false;
   let phantomHit = false;
   for (let t = 1; t <= 60; t++) {
@@ -435,6 +444,7 @@ async function testBumpersDashAntiCheatAndSymmetryClash() {
   console.log('  ✔ BumpersSession dash sync, hold-key anti-cheat, Symmetry hitbox/dodge & draw banner verified.');
 }
 
+// [Author: Berke Arslan] Test [4/8]: Live 60 Hz WebSocket (TCP) room & snapshot flow
 async function testLiveWebSocketSite() {
   console.log('▶ [4/8] Testing Live WebSocket (TCP) Authoritative Site at 60 Hz...');
   const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
@@ -509,6 +519,7 @@ async function testLiveWebSocketSite() {
   }
 }
 
+// [Author: Berke Arslan] Connect a headless node-datachannel peer over WS signaling
 async function connectWebRtcPeerClient(port, joinPacket) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   await new Promise((r) => ws.once('open', r));
@@ -591,6 +602,7 @@ async function connectWebRtcPeerClient(port, joinPacket) {
   };
 }
 
+// [Author: Berke Arslan] Test [5/8]: Live 60 Hz WebRTC UDP DataChannel handshake & traffic
 async function testLiveWebRtcSite() {
   console.log('▶ [5/8] Testing Live WebRTC DataChannel (UDP Unordered/Unreliable) Site at 60 Hz...');
   const server = createSmallBoxServer({ transportMode: 'webrtc', port: 0 });
@@ -639,11 +651,13 @@ async function testLiveWebRtcSite() {
   }
 }
 
+// Connect a lightweight WebSocket client with predicate packet waiter
 async function connectTestWsClient(port) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   await new Promise((r) => ws.once('open', r));
   const inbox = [];
   ws.on('message', (raw) => inbox.push(JSON.parse(raw.toString())));
+  // Poll buffered inbox until a packet matching pred arrives or timeout expires
   const waitFor = (pred, timeoutMs = 2000) =>
     new Promise((resolve, reject) => {
       const start = Date.now();
@@ -658,6 +672,7 @@ async function connectTestWsClient(port) {
   return { ws, inbox, waitFor };
 }
 
+// [Authors: Emre Eken & Selin Koç] Test [6/8]: Lobby color claims, host lock & 2P spectator unlock
 async function testLobbyColorSelectionHostLockAndSpectatorOverflow() {
   console.log('▶ [6/8] Testing Color Selection, Host-Only Start & 3-Player Spectator Unlock (2P Showdown)...');
   const server = createSmallBoxServer({ transportMode: 'ws', port: 0 });
@@ -741,6 +756,7 @@ async function testLobbyColorSelectionHostLockAndSpectatorOverflow() {
   }
 }
 
+// [Author: Emre Eken] Test [7/8]: Monotonic seq/tick across restarts, clock drift & DoS resilience
 async function testSessionLifecycleCrashProofingAndClockSync() {
   console.log('▶ [7/8] Testing Restart/RoundReset Input Control, Mid-Match matchId, Crash-Proofing & Clock Sync...');
 
@@ -895,6 +911,7 @@ async function testSessionLifecycleCrashProofingAndClockSync() {
   }
 }
 
+// [Authors: Çağan Kırmızı & Emre Eken] Test [8/8]: Round-end zero-snap, stale matchId drop & Symmetry lag-comp
 async function testRoundEndSnapsAndStaleMatchSnapshots() {
   console.log('▶ [8/8] Testing Round-End Snaps, Stale Match Snapshots & Symmetry Clash Lag Compensation...');
 
@@ -993,6 +1010,7 @@ async function testRoundEndSnapsAndStaleMatchSnapshots() {
   console.log('  ✔ Round-end snaps, stale match snapshots & Symmetry Clash lag compensation verified.');
 }
 
+// Run all 8 automated verification suites sequentially
 async function main() {
   console.log('==============================================================');
   console.log('  SMALL-BOX ARENA // AUTOMATED VERIFICATION SUITE');

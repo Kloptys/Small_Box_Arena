@@ -1,8 +1,5 @@
-/**
- * Small-Box Arena // Authoritative Server Session for Tier 1: Sumo Bumpers
- * Defers ACTION_EVENT dash validation until the corresponding CLIENT_INPUT `seq` has executed
- * in the 60 Hz physics step so boost energy and forward velocity are always applied authoritatively.
- */
+// Authors: Emre Eken (Owner), Çağan Kırmızı (Contributor - Dash Lag Compensation Queue)
+// Server session for Sumo Bumpers: queues dash events until their matching input sequence runs.
 
 import { buildServerSnapshotPacket } from '../../shared/protocol.js';
 import {
@@ -27,6 +24,7 @@ export class BumpersSession {
     this.heldInput = {};
     this.pendingDashEvents = {};
 
+    // Initialize per-slot input and pending dash buffers
     for (const slot of activeSlots) {
       this.inputQueues[slot] = [];
       this.lastQueuedSeq[slot] = 0;
@@ -36,6 +34,7 @@ export class BumpersSession {
     }
   }
 
+  // Buffer new inputs from redundant CLIENT_INPUT window in strict seq order
   enqueueClientInput(slot, packet) {
     if (!packet || !this.inputQueues[slot] || !Array.isArray(packet.inputs)) return;
 
@@ -68,6 +67,7 @@ export class BumpersSession {
     }
   }
 
+  // [Contributor: Çağan Kırmızı] Buffer incoming dash event until its paired seq runs
   handleActionEvent(slot, packet, _serverTime) {
     if (!packet || packet.action !== 'dash' || !this.pendingDashEvents[slot]) return;
 
@@ -86,6 +86,7 @@ export class BumpersSession {
     });
   }
 
+  // Reset scores, queues, and lag-compensation buffer while keeping monotonic seqs
   restartMatch() {
     for (const slot of this.state.slots) {
       this.state.scores[slot] = 0;
@@ -98,8 +99,10 @@ export class BumpersSession {
     this.lagCompensator.clear();
   }
 
+  // Advance one 60 Hz server tick: inputs -> physics -> lag-comp dash -> history -> snapshot
   step(serverTime) {
     const tickInputs = {};
+    // Pop one input per player (skipping minor burst buildup while keeping ACTION bit)
     for (const slot of this.state.slots) {
       const q = this.inputQueues[slot];
       if (q && q.length > 0) {

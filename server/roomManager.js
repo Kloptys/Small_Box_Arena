@@ -1,3 +1,4 @@
+// Author / Owner: Emre Eken
 /**
  * Small-Box Arena // Room Session Lifecycle, Role/Color Selection & Spectator Overflow
  */
@@ -24,6 +25,7 @@ export class RoomManager {
     this.rooms = new Map(); // roomCode -> Room
   }
 
+  // Generate a unique 4-digit lobby code
   generateRoomCode() {
     let code;
     do {
@@ -32,6 +34,7 @@ export class RoomManager {
     return code;
   }
 
+  // Allocate and register a new lobby room state
   createRoom(roomCode) {
     const room = {
       roomCode,
@@ -48,6 +51,7 @@ export class RoomManager {
     return room;
   }
 
+  // Collect color slots currently claimed by room members
   getOccupiedColorRoles(room) {
     const taken = new Set();
     for (const m of room.members.values()) {
@@ -58,11 +62,13 @@ export class RoomManager {
     return taken;
   }
 
+  // Return occupied color slots in canonical p1..p4 order
   getActiveColorSlots(room) {
     const taken = this.getOccupiedColorRoles(room);
     return PLAYER_SLOTS.filter((s) => taken.has(s));
   }
 
+  // Serialize roster metadata for lobby UI rendering
   serializeMembers(room) {
     return Array.from(room.members.values()).map((m) => ({
       id: m.id,
@@ -72,11 +78,13 @@ export class RoomManager {
     }));
   }
 
+  // Resolve current host role for client UI display
   getHostSlot(room) {
     const host = room.members.get(room.hostMemberId);
     return host ? host.role : 'p1';
   }
 
+  // Route validated incoming packet to the matching room handler
   async handlePacket(conn, packet) {
     if (!packet || typeof packet !== 'object' || typeof packet.type !== 'string') return;
     try {
@@ -109,6 +117,7 @@ export class RoomManager {
     }
   }
 
+  // Create or join a room, assign initial role/host status, and initiate transport offer
   async handleJoinRoom(conn, packet) {
     if (conn.roomCode) {
       this.handleDisconnect(conn);
@@ -208,11 +217,13 @@ export class RoomManager {
     this.broadcastRoomState(room, conn.id);
   }
 
+  // Broadcast updated lobby roster and match metadata to room members
   broadcastRoomState(room, excludeConnId = null) {
     const players = this.getActiveColorSlots(room);
     const members = this.serializeMembers(room);
     const hostSlot = this.getHostSlot(room);
 
+    // Send personalized ROOM_STATE with each recipient's own memberId and slot
     for (const member of room.members.values()) {
       if (member.id === excludeConnId) continue;
       member.conn.sendControl(
@@ -235,6 +246,7 @@ export class RoomManager {
     }
   }
 
+  // Process lobby role claims and host-only match start/restart/exit commands
   handleRoomAction(conn, packet) {
     if (!conn.roomCode) return;
     const room = this.rooms.get(conn.roomCode);
@@ -350,6 +362,7 @@ export class RoomManager {
     }
   }
 
+  // Forward player input window to the active game session
   handleClientInput(conn, packet) {
     if (!conn.roomCode) return;
     const room = this.rooms.get(conn.roomCode);
@@ -359,6 +372,7 @@ export class RoomManager {
     room.session.enqueueClientInput(member.role, packet);
   }
 
+  // Forward player ACTION_EVENT with authoritative timestamp to the active game session
   handleActionEvent(conn, packet) {
     if (!conn.roomCode) return;
     const room = this.rooms.get(conn.roomCode);
@@ -368,6 +382,7 @@ export class RoomManager {
     room.session.handleActionEvent(member.role, packet, this.getServerTime());
   }
 
+  // Reply to clock/RTT ping over the active game transport channel
   handlePing(conn, packet) {
     const pong = buildPongPacket(packet.sendTime || 0, this.getServerTime());
     if (conn.isGameChannelReady()) {
@@ -377,6 +392,7 @@ export class RoomManager {
     }
   }
 
+  // Clean up leaving member, reassign host if needed, and end match if <2 active players
   handleDisconnect(conn) {
     if (!conn.roomCode) return;
     const room = this.rooms.get(conn.roomCode);
@@ -418,6 +434,7 @@ export class RoomManager {
    * Broadcasts snapshots to ALL active players AND Spectators in the room.
    */
   tickAllRooms(serverTime) {
+    // Advance each active room session once per tick and fan out snapshots
     for (const room of this.rooms.values()) {
       if (!room.session) continue;
       const snapshotPacket = room.session.step(serverTime);

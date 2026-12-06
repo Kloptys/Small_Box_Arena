@@ -1,7 +1,5 @@
-/**
- * Small-Box Arena // Shared Deterministic Physics for Tier 1: Sumo Bumpers
- * Runs at a fixed 60 Hz tick on both the Authoritative Server and Client Predictor.
- */
+// Authors: Emre Eken (Owner), Çağan Kırmızı (Contributor - Lag Compensation & Anti-Cheat)
+// Shared 60 Hz deterministic physics for Sumo Bumpers (server simulation and client prediction).
 
 import {
   ARENA_CENTER_X,
@@ -73,6 +71,7 @@ export function getSpawnPositions(slots, mods = {}) {
   return spawns;
 }
 
+// Initialize a single bumper player entity with modifier scaling
 export function createBumperEntity(slot, x, y, mods = {}) {
   const speedMult = mods.turbo ? 1.4 : 1.0;
   const friction = mods.lunar ? BUMPERS_CONSTANTS.FRICTION_LUNAR : BUMPERS_CONSTANTS.FRICTION_NORMAL;
@@ -102,12 +101,14 @@ export function createBumperEntity(slot, x, y, mods = {}) {
   };
 }
 
+// Initialize full Sumo Bumpers match state and spawn entities
 export function createBumpersState(activeSlots = ['p1', 'p2'], mods = {}) {
   const slots = activeSlots.length >= 2 ? [...activeSlots] : ['p1', 'p2'];
   const spawns = getSpawnPositions(slots, mods);
   const entities = {};
   const scores = {};
 
+  // Spawn each active player slot at its symmetric position
   for (const slot of slots) {
     const [sx, sy] = spawns[slot];
     entities[slot] = createBumperEntity(slot, sx, sy, mods);
@@ -130,8 +131,10 @@ export function createBumpersState(activeSlots = ['p1', 'p2'], mods = {}) {
   };
 }
 
+// Reset positions, boost gauges, and ring bounds for a new round
 export function resetBumpersRound(state) {
   const spawns = getSpawnPositions(state.slots, state.mods);
+  // Restore each player to its spawn slot
   for (const slot of state.slots) {
     const ent = state.entities[slot];
     if (!ent) continue;
@@ -163,6 +166,7 @@ export function resetBumpersRound(state) {
 export function stepBumperEntity(ent, inputMask = 0, mods = {}, currentTick = 0, events = null) {
   if (!ent || ent.eliminated) return { triggeredBoost: false, boostDirX: 0, boostDirY: 0 };
 
+  // Convert directional bitmask into normalized acceleration vector
   let fx = 0;
   let fy = 0;
   if (inputMask & INPUT_BITS.UP) fy -= 1;
@@ -182,6 +186,7 @@ export function stepBumperEntity(ent, inputMask = 0, mods = {}, currentTick = 0,
   let boostDirX = 0;
   let boostDirY = 0;
 
+  // Trigger single-press boost impulse along input, velocity, or facing direction
   if (inputMask & INPUT_BITS.ACTION) {
     if (ent.boostGauge >= ent.boostCost && !ent.isBoosting) {
       ent.isBoosting = true;
@@ -225,6 +230,7 @@ export function stepBumperEntity(ent, inputMask = 0, mods = {}, currentTick = 0,
     ent.isBoosting = false;
   }
 
+  // Tick down boost timer, recharge energy, and decay shield visual
   if (ent.boostTimer > 0) {
     ent.boostTimer--;
   }
@@ -247,6 +253,7 @@ export function stepBumperEntity(ent, inputMask = 0, mods = {}, currentTick = 0,
     }
   }
 
+  // Apply frame friction and integrate position
   ent.vx *= ent.friction;
   ent.vy *= ent.friction;
   ent.x += ent.vx;
@@ -266,6 +273,7 @@ export function resolveBumpersPairCollision(p1, p2, mods = {}, currentTick = 0, 
   const dist = Math.hypot(dx, dy);
   const minDist = p1.radius + p2.radius;
 
+  // Separate overlapping circles and exchange momentum along collision normal
   if (dist < minDist) {
     const nx = dist > 0.0001 ? dx / dist : 1;
     const ny = dist > 0.0001 ? dy / dist : 0;
@@ -322,6 +330,7 @@ export function stepBumpersWorld(state, inputsBySlot = {}) {
 
   state.tick++;
 
+  // Wait out inter-round delay before resetting the arena
   if (state.roundEnded) {
     state.roundResetTimer--;
     if (state.roundResetTimer <= 0) {
@@ -362,6 +371,7 @@ export function stepBumpersWorld(state, inputsBySlot = {}) {
     state.ringColor = '#64748b';
   }
 
+  // Check each surviving player against the active ring radius
   for (const slot of state.slots) {
     const ent = state.entities[slot];
     if (!ent.eliminated) {
@@ -402,11 +412,8 @@ export function stepBumpersWorld(state, inputsBySlot = {}) {
   return events;
 }
 
-/**
- * Server-Side Lag Compensation (State Rewind) Validation for Sumo Bumpers Dash Contact (PDF 3.2).
- * Validates whether attacker's dash surge would have contacted a remote target at `rewoundEntities`
- * (the world state at client's `viewTime`), and if valid, applies the elastic dash impulse in `currentState`.
- */
+// [Contributor: Çağan Kırmızı] Server-side lag compensation & hold-key anti-cheat for dash attacks
+// Checks if the attacker's dash would hit a rival in rewound viewTime state and applies knockback if valid.
 export function validateAndApplyBumpersDash({
   currentState,
   rewoundEntities,
@@ -465,6 +472,7 @@ export function validateAndApplyBumpersDash({
     ? [targetId]
     : currentState.slots.filter((s) => s !== attackerSlot);
 
+  // Check each candidate opponent along attacker's swept dash segment at viewTime
   for (const candSlot of candidates) {
     const targetNow = currentState.entities[candSlot];
     const targetRewound = rewoundEntities[candSlot];

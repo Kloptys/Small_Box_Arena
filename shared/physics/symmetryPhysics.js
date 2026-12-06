@@ -1,8 +1,5 @@
-/**
- * Small-Box Arena // Shared Deterministic Physics for Tier 2: Symmetry Clash
- * Players orbit a shrinking hexagonal arena, firing rapid energy projectiles while dodging crossfire.
- * Secondary benchmark demonstrating Server-Side Lag Compensation (state rewind) on projectiles (PDF Sec. 6 & 7).
- */
+// Authors: Selin Koç (Owner), Çağan Kırmızı (Contributor - compensateSymmetryShot Lag Compensation)
+// Shared 60 Hz deterministic physics for Symmetry Clash on a shrinking hexagonal arena.
 
 import {
   ARENA_CENTER_X,
@@ -47,6 +44,7 @@ export function computeSymmetryPlayerXY(platformR, angle, offset) {
   };
 }
 
+// Create initial orbital state for a single player slot
 export function createSymmetryPlayer(slot, index, totalPlayers) {
   const angle = index * ((Math.PI * 2) / totalPlayers);
   const pos = computeSymmetryPlayerXY(SYMMETRY_CONSTANTS.INITIAL_PLATFORM_R, angle, 0);
@@ -73,11 +71,13 @@ export function createSymmetryPlayer(slot, index, totalPlayers) {
   };
 }
 
+// Initialize Symmetry Clash match state for all active slots
 export function createSymmetryState(activeSlots = ['p1', 'p2', 'p3'], mods = {}) {
   const slots = activeSlots.length >= 2 ? [...activeSlots] : ['p1', 'p2', 'p3'];
   const entities = {};
   const scores = {};
 
+  // Spawn players evenly spaced around the hexagon perimeter
   slots.forEach((slot, idx) => {
     entities[slot] = createSymmetryPlayer(slot, idx, slots.length);
     scores[slot] = SYMMETRY_CONSTANTS.INITIAL_LIVES;
@@ -193,6 +193,7 @@ function advanceProjectile(state, proj, targets, events, hitKind) {
   }
 
   const projRadius = state.mods.chaos ? 11 : SYMMETRY_CONSTANTS.PROJECTILE_RADIUS;
+  // Swept circle check against every opposing entity
   for (const slot of state.slots) {
     if (slot === proj.owner) continue;
     const live = state.entities[slot];
@@ -236,6 +237,7 @@ export function stepSymmetryWorld(state, inputsBySlot = {}) {
   // 1. Update players, advance death knockback animations, & spawn traveling projectiles
   for (const slot of state.slots) {
     const ent = state.entities[slot];
+    // Count down respawn timer for eliminated players with remaining lives
     if (ent.dead) {
       if (ent.lives > 0) {
         ent.respawnTimer--;
@@ -347,12 +349,9 @@ export function stepSymmetryWorld(state, inputsBySlot = {}) {
   return events;
 }
 
-/**
- * Server-Side Lag Compensation for Symmetry Clash projectiles (PDF Sec. 3.2 & 6).
- * Moves the shooter's new bolt forward by the delay between what the shooter saw (`viewTime`) and now,
- * checking every step against opponents rewound to that moment. Afterwards the bolt keeps flying
- * normally and only hits live hitboxes, so a distant player can still dodge it.
- */
+// [Contributor: Çağan Kırmızı] Rewind-based shot advancement over shooter network latency
+// Advances a newly fired bolt across past viewTime ticks against rewound enemies so delayed shots connect fairly,
+// while leaving later flight live so distant targets can still dodge.
 export function compensateSymmetryShot({ state, shooterSlot, viewTime, serverTime, getEntitiesAt, events }) {
   if (state.winner || !Number.isFinite(viewTime)) return false;
 
@@ -369,6 +368,7 @@ export function compensateSymmetryShot({ state, shooterSlot, viewTime, serverTim
   const maxTicks = Math.floor(LAG_COMP_MAX_REWIND_MS / TICK_DT_MS);
   const delayTicks = Math.min(maxTicks, Math.round((firedAt - viewTime) / TICK_DT_MS));
 
+  // Step projectile through rewound historical snapshots up to server now
   for (let remaining = delayTicks - 1; remaining >= 0 && !proj.dead; remaining--) {
     const targets = getEntitiesAt(serverTime - remaining * TICK_DT_MS);
     advanceProjectile(state, proj, targets, events, 'lagCompProjectileHit');
@@ -377,6 +377,7 @@ export function compensateSymmetryShot({ state, shooterSlot, viewTime, serverTim
   return true;
 }
 
+// Serialize Symmetry Clash entities, projectiles, and arena shrink state
 export function serializeSymmetrySnapshot(state) {
   const entities = state.slots.map((slot) => {
     const e = state.entities[slot];

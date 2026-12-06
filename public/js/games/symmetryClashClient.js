@@ -1,3 +1,4 @@
+// Authors: Selin Koç (Owner), Çağan Kırmızı (Contributor - Prediction, Reconciliation, Stale UDP Guard & Shoot LagComp)
 /**
  * Small-Box Arena // Online Game Client: Symmetry Clash (Supports Active Play & Spectator Mode)
  */
@@ -66,6 +67,7 @@ export default class SymmetryClashClient {
     this.mouseDown = false;
     this.queuedShotClick = false;
 
+    // Convert cursor position into radial aim angle around local avatar
     this._updateAimFromEvent = (ev) => {
       if (this.isSpectator || !this.localEntity) return;
       const rect = this.canvas.getBoundingClientRect();
@@ -103,6 +105,7 @@ export default class SymmetryClashClient {
     window.addEventListener('blur', this._onWindowBlur);
   }
 
+  // Remove mouse and focus listeners when leaving match
   cleanup() {
     this.canvas.style.cursor = '';
     this.canvas.removeEventListener('mousemove', this._onMouseMove);
@@ -111,6 +114,7 @@ export default class SymmetryClashClient {
     window.removeEventListener('blur', this._onWindowBlur);
   }
 
+  // [Contributor: Çağan Kırmızı] Gate stale UDP ticks, update arena state, and reconcile local predictor
   onServerSnapshot(packet) {
     if (!packet || typeof packet.tick !== 'number') return;
     // Allow mildly reordered UDP snapshots into the interpolation buffer,
@@ -135,6 +139,7 @@ export default class SymmetryClashClient {
       }
     }
 
+    // [Contributor: Çağan Kırmızı] Reconcile predicted local orbital state against server ack
     if (!this.isSpectator && this.localEntity) {
       const authLocal = (packet.entities || []).find((e) => e.id === this.localSlot);
       const ackSeq = packet.ack ? packet.ack[this.localSlot] : 0;
@@ -172,7 +177,9 @@ export default class SymmetryClashClient {
     }
   }
 
+  // Play visual/audio effects for shots, hits, bolt clashes, and eliminations
   _handleEvents(events) {
+    // Dispatch feedback per event type
     for (const ev of events) {
       if (ev.kind === 'shoot') {
         audio.playBoost();
@@ -196,6 +203,7 @@ export default class SymmetryClashClient {
     }
   }
 
+  // [Contributor: Çağan Kırmızı] Predict local orbit movement, send CLIENT_INPUT, and emit shoot viewTime
   tick() {
     if (this.paused || this.winner) return;
 
@@ -222,6 +230,7 @@ export default class SymmetryClashClient {
         );
       }
 
+      // [Contributor: Çağan Kırmızı] Emit shoot ACTION_EVENT stamped with client viewTime for lag comp
       if (stepResult && stepResult.wantsShoot && this.transport) {
         this.transport.send(
           buildActionEventPacket({
@@ -237,6 +246,7 @@ export default class SymmetryClashClient {
     this.particles.update();
   }
 
+  // Render grid, shrinking hexagon arena, bolts, avatars, and particle bursts
   render() {
     const ctx = this.ctx;
 
@@ -363,6 +373,7 @@ export default class SymmetryClashClient {
     this.particles.draw(ctx);
   }
 
+    // Trace regular 6-sided polygon path centered at origin
   _traceHexagon(ctx, R) {
     ctx.beginPath();
     for (let i = 0; i < 6; i++) {

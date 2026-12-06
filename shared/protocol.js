@@ -1,3 +1,4 @@
+// Authors: Emre Eken (Owner), Berke Arslan (Support), Çağan Kırmızı (Support)
 /**
  * Small-Box Arena // Application-Layer Message Protocol
  * Defines packet types, builders, and validators used across both WebSocket and WebRTC sites.
@@ -22,6 +23,7 @@ export const PACKET_TYPES = {
   ERROR: 'ERROR'
 };
 
+// [Contributor: Berke Arslan] Routes control/signaling traffic exclusively over WebSocket
 export function isControlPacket(type) {
   return (
     type === PACKET_TYPES.JOIN_ROOM ||
@@ -32,6 +34,7 @@ export function isControlPacket(type) {
   );
 }
 
+// Build room join or host creation request
 export function buildJoinRoomPacket(roomCode, create = false) {
   const pkt = {
     type: PACKET_TYPES.JOIN_ROOM,
@@ -42,6 +45,7 @@ export function buildJoinRoomPacket(roomCode, create = false) {
   return pkt;
 }
 
+// Build full lobby & match state broadcast (includes WebRTC offer when present)
 export function buildRoomStatePacket({
   roomCode,
   memberId,
@@ -81,6 +85,7 @@ export function buildRoomStatePacket({
   return pkt;
 }
 
+// [Contributor: Berke Arslan] Build WebRTC signaling reply (SDP answer / ICE candidate)
 export function buildRtcSignalPacket({ answer, ice }) {
   const pkt = { type: PACKET_TYPES.RTC_SIGNAL };
   if (answer !== undefined) pkt.answer = answer;
@@ -88,6 +93,7 @@ export function buildRtcSignalPacket({ answer, ice }) {
   return pkt;
 }
 
+// [Contributor: Çağan Kırmızı] Build CLIENT_INPUT payload carrying redundant unacknowledged ticks
 export function buildClientInputPacket(seq, tick, timestampMs, recentInputs) {
   return {
     type: PACKET_TYPES.CLIENT_INPUT,
@@ -103,6 +109,7 @@ export function buildClientInputPacket(seq, tick, timestampMs, recentInputs) {
   };
 }
 
+// [Contributor: Emre Eken / Çağan Kırmızı] Build authoritative 60 Hz snapshot with per-slot acks
 export function buildServerSnapshotPacket(tick, serverTimeMs, ackMap, entities, arena, events = undefined) {
   const pkt = {
     type: PACKET_TYPES.SERVER_SNAPSHOT,
@@ -118,6 +125,7 @@ export function buildServerSnapshotPacket(tick, serverTimeMs, ackMap, entities, 
   return pkt;
 }
 
+// [Contributor: Çağan Kırmızı] Build client ACTION_EVENT carrying viewTime for lag compensation
 export function buildActionEventPacket({
   action,
   seq,
@@ -144,6 +152,7 @@ export function buildActionEventPacket({
   return pkt;
 }
 
+// Build RTT measurement ping packet
 export function buildPingPacket(sendTimeMs) {
   return {
     type: PACKET_TYPES.PING,
@@ -151,6 +160,7 @@ export function buildPingPacket(sendTimeMs) {
   };
 }
 
+// Build server pong echoing client timestamp and server clock
 export function buildPongPacket(sendTimeMs, serverTimeMs) {
   return {
     type: PACKET_TYPES.PONG,
@@ -159,6 +169,7 @@ export function buildPongPacket(sendTimeMs, serverTimeMs) {
   };
 }
 
+// Safely decode incoming JSON packet and verify string type field
 export function safeParsePacket(raw) {
   try {
     const str = typeof raw === 'string' ? raw : raw.toString('utf8');

@@ -1,7 +1,9 @@
+# Author / Owner: Berke Arslan
 [Unit]
 Description=Small-Box Arena Authoritative Server — WebSocket (TCP) Site
 After=network.target
 
+# Runs WebSocket site under restricted smallbox user with automatic restart
 [Service]
 Type=simple
 User=smallbox

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Small-Box Arena // Environment B: VPS network emulation, GAME TRAFFIC ONLY (PDF Section 5.1)
-# Applies netem to outgoing packets (egress) whose SOURCE port belongs to the game servers.
-# Everything else (SSH, other sites on 80/443, ...) keeps using the normal queue.
+# Author / Owner: Furkan Çelik
+# Applies delay, jitter, and loss only to outgoing VPS game ports so SSH and other services stay untouched.
 #
 # Affected traffic (server -> client):
 #   TCP 3101, 3102        WebSocket site / WebRTC site signaling (direct IP:port access, not via Nginx 443)
@@ -28,10 +27,12 @@ UDP_BASE=40000   # 40000 is a multiple of 32, so mask 0xffe0 matches 40000-40031
 UDP_MASK=0xffe0
 CMD="${1:-status}"
 
+# Remove root prio/netem qdisc rules safely
 clear_netem() {
   tc qdisc del dev "$IFACE" root 2>/dev/null || true
 }
 
+# Attach u32 source-port filter routing matched game packets into netem band 1:3
 add_filter() {
   # $1 = ip | ip6, $2 = protocol number, $3 = port, $4 = mask
   local PROTO_FAMILY="ip"
@@ -45,6 +46,7 @@ add_filter() {
   fi
 }
 
+# Build 3-band prio tree keeping non-game traffic in band 1:1 and game ports in band 1:3
 apply_game_netem() {
   local NETEM_ARGS="$*"
   clear_netem
@@ -53,6 +55,7 @@ apply_game_netem() {
   tc qdisc add dev "$IFACE" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
   tc qdisc add dev "$IFACE" parent 1:3 handle 30: netem $NETEM_ARGS
 
+  # Filter configured WebSocket/signaling TCP source ports into emulated band
   for port in $GAME_TCP_PORTS; do
     add_filter ip 6 "$port" 0xffff
     add_filter ip6 6 "$port" 0xffff
@@ -64,6 +67,7 @@ apply_game_netem() {
   echo "[netem-vps] Remember to run '$0 reset' after the test."
 }
 
+# Dispatch CLI subcommand preset or print active qdisc/filter state
 case "$CMD" in
   status)
     echo "[netem-vps] Interface: $IFACE"

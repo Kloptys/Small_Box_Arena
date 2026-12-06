@@ -1,8 +1,5 @@
-/**
- * Small-Box Arena // Remote Entity Interpolation Buffer (PDF Section 3.2)
- * Renders remote peers 50-100 ms behind real-time server clock using Hermite / linear
- * positional blending to eliminate visual jitter caused by packet variance.
- */
+// Author / Owner: Mert Cimbar
+// Smoothly interpolates remote players 50-100 ms behind server time using cubic Hermite splines.
 
 import {
   INTERP_DELAY_MS,
@@ -19,14 +16,17 @@ export class EntityInterpolator {
     this.buffer = []; // Sorted by tick/serverTime ascending
   }
 
+  // Clamp F3 interpolation delay within [50, 100] ms
   setDelayMs(ms) {
     this.delayMs = Math.max(INTERP_MIN_MS, Math.min(INTERP_MAX_MS, ms));
   }
 
+  // Empty buffered remote snapshots on match reset
   reset() {
     this.buffer = [];
   }
 
+  // Insert snapshot in ascending tick order and trim overflow
   pushSnapshot(snapshotPacket) {
     if (!snapshotPacket || typeof snapshotPacket.tick !== 'number') return;
 
@@ -106,9 +106,11 @@ export class EntityInterpolator {
     const alpha = spanMs > 0.001 ? (viewTime - s0.serverTime) / spanMs : 1.0;
     const dtTicks = Math.max(1, (s1.tick - s0.tick));
 
+    // Build slot lookup for source frame s0
     const map0 = {};
     for (const e of s0.entities) map0[e.id] = e;
 
+    // Interpolate every remote entity (skipping localSlot) using cubic Hermite splines
     for (const e1 of s1.entities) {
       if (e1.id === localSlot) continue;
       const e0 = map0[e1.id];

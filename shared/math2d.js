@@ -1,8 +1,10 @@
+// Authors: Emre Eken (Owner), Mert Cimbar (Support), Çağan Kırmızı (Support), Selin Koç (Support)
 /**
  * Small-Box Arena // Deterministic 2D Vector & Collision Geometry
  * Zero DOM dependencies — runs identically in Node.js and Browser.
  */
 
+// Mutable 2D vector class shared across physics and client calculations
 export class Vector2D {
   constructor(x = 0, y = 0) {
     this.x = x;
@@ -63,6 +65,7 @@ export class Vector2D {
     return this;
   }
 
+  // Clamp vector length to max if exceeded
   limit(max) {
     const mSq = this.magSq();
     if (mSq > max * max) {
@@ -71,10 +74,12 @@ export class Vector2D {
     return this;
   }
 
+  // Return dot product with vector v
   dot(v) {
     return this.x * v.x + this.y * v.y;
   }
 
+  // Return Euclidean distance to vector v
   dist(v) {
     const dx = this.x - v.x;
     const dy = this.y - v.y;
@@ -93,6 +98,7 @@ export function round3(n) {
   return Math.round(n * 1000) / 1000;
 }
 
+// [Contributor: Mert Cimbar] Scalar, shortest-angle, and cubic Hermite interpolation helpers
 /**
  * Linear interpolation between a and b.
  */
@@ -123,6 +129,7 @@ export function hermite(p0, v0, p1, v1, t, dtTicks = 1) {
   return h00 * p0 + h10 * (v0 * dtTicks) + h01 * p1 + h11 * (v1 * dtTicks);
 }
 
+// [Contributor: Çağan Kırmızı] Swept segment collision distance for dash and bolt checks
 /**
  * Distance from point (px, py) to line segment (ax, ay)-(bx, by), for swept dash/projectile checks.
  */
@@ -141,6 +148,7 @@ export function pointToSegmentDist(px, py, ax, ay, bx, by) {
   return Math.hypot(px - cx, py - cy);
 }
 
+// [Contributor: Selin Koç] Regular hexagon boundary radius lookup by polar angle
 /**
  * Hexagon boundary radius at polar angle theta for circumradius R.
  */

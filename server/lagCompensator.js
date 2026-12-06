@@ -1,8 +1,5 @@
-/**
- * Small-Box Arena // Server-Side Lag Compensation Engine (State Rewind)
- * Maintains a 200-250 ms world state history ring buffer and rewinds remote entities
- * to the client's `viewTime` to authoritatively validate ACTION_EVENT messages (PDF Sec. 3.2).
- */
+// Author / Owner: Çağan Kırmızı
+// Stores recent world states (up to 250 ms) and rewinds players to a shooter's `viewTime` to validate late hits.
 
 import { LAG_COMP_HISTORY_TICKS, LAG_COMP_MAX_REWIND_MS } from '../shared/constants.js';
 import { lerp } from '../shared/math2d.js';
@@ -22,8 +19,10 @@ export class LagCompensator {
   /**
    * Records a deep snapshot of current authoritative entity positions at the end of a server tick.
    */
+  // Deep-clone entity coordinates, velocities, and status bits into ring buffer
   record(tick, serverTime, entitiesMap) {
     const cloned = {};
+    // Copy each entity field to isolate historical frame from future mutations
     for (const slot of Object.keys(entitiesMap)) {
       const e = entitiesMap[slot];
       cloned[slot] = {
@@ -45,6 +44,7 @@ export class LagCompensator {
       entities: cloned
     });
 
+    // Trim oldest frame when ring buffer exceeds capacity
     if (this.history.length > this.maxHistoryTicks) {
       this.history.shift();
     }
@@ -82,6 +82,7 @@ export class LagCompensator {
         const alpha = span > 0.0001 ? (clampedTime - f0.serverTime) / span : 1;
         const rewound = {};
 
+        // Interpolate every entity between enclosing server snapshots f0 and f1
         for (const slot of Object.keys(f1.entities)) {
           const e0 = f0.entities[slot] || f1.entities[slot];
           const e1 = f1.entities[slot];
@@ -104,6 +105,7 @@ export class LagCompensator {
     return newest.entities;
   }
 
+  // Clear stored state history on round or match reset
   clear() {
     this.history = [];
   }

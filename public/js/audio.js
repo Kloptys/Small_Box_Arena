@@ -1,5 +1,6 @@
+// Author / Owner: Mert Cimbar
 /**
- * DUEL NEON // Retro Sound Synthesizer (Web Audio API)
+ * Small-Box Arena // Procedural Retro Sound Synthesizer (Web Audio API)
  * Synthesizes retro sounds in real-time without needing external audio files.
  */
 class RetroAudioSynth {
@@ -124,6 +125,7 @@ class RetroAudioSynth {
     const bufferSize = this.ctx.sampleRate * 1.5; // 1.5 seconds of noise
     const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
     const data = buffer.getChannelData(0);
+    // Fill audio buffer with random samples in [-1, 1]
     for (let i = 0; i < bufferSize; i++) {
       data[i] = Math.random() * 2 - 1;
     }
@@ -217,6 +219,7 @@ class RetroAudioSynth {
     const durations = [0.15, 0.15, 0.15, 0.15, 0.45];
     let timeAccumulator = 0;
 
+    // Schedule victory melody notes sequentially using accumulated durations
     melody.forEach((freq, idx) => {
       setTimeout(() => {
         this.beep({ frequency: freq, duration: durations[idx], type: 'sine', volumeScale: 0.3 });

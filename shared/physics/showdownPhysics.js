@@ -1,3 +1,4 @@
+// Author / Owner: Emre Eken
 /**
  * Small-Box Arena // Shared Deterministic Physics for Arena Showdown (Air Hockey, 2-4 Players)
  * Supports Optional Modifiers: Air Table (turbo), Chaos Size (chaos), DVD Disc (dvd), Pinball Bumpers (pinball).
@@ -40,6 +41,7 @@ export const PINBALL_BUMPERS = [
   { x: ARENA_CENTER_X + 95, y: ARENA_CENTER_Y + 85, r: 22 }
 ];
 
+// Compute bounded left/right paddle zones for a 2-player Showdown match
 export function getShowdownZones(slots) {
   const twoSlots = slots.slice(0, 2);
   const zones = {};
@@ -67,6 +69,7 @@ export function getShowdownZones(slots) {
   return zones;
 }
 
+// Create a single paddle entity inside its assigned court half
 export function createShowdownEntity(slot, zone, mods = {}) {
   const radius = mods.chaos ? SHOWDOWN_CONSTANTS.PADDLE_RADIUS_CHAOS : SHOWDOWN_CONSTANTS.PADDLE_RADIUS;
   return {
@@ -84,6 +87,7 @@ export function createShowdownEntity(slot, zone, mods = {}) {
   };
 }
 
+// Initialize Arena Showdown world state, paddles, and puck
 export function createShowdownState(activeSlots = ['p1', 'p2'], mods = {}) {
   const slots = activeSlots.slice(0, 2);
   if (slots.length < 2) {
@@ -93,6 +97,7 @@ export function createShowdownState(activeSlots = ['p1', 'p2'], mods = {}) {
   const entities = {};
   const scores = {};
 
+  // Populate paddle entities and reset scores
   for (const slot of slots) {
     entities[slot] = createShowdownEntity(slot, zones[slot], mods);
     scores[slot] = 0;
@@ -126,10 +131,12 @@ export function createShowdownState(activeSlots = ['p1', 'p2'], mods = {}) {
   };
 }
 
+// Advance one paddle entity for 1 tick (shared by server and client predictor)
 export function stepShowdownEntity(ent, inputMask = 0, mods = {}) {
   if (!ent) return;
   const speedMult = mods.turbo ? 1.35 : 1.0;
 
+  // Read directional bits into normalized acceleration
   let ax = 0;
   let ay = 0;
   if (inputMask & INPUT_BITS.UP) ay -= 1;
@@ -146,6 +153,7 @@ export function stepShowdownEntity(ent, inputMask = 0, mods = {}) {
   if (ent.strikeCooldown > 0) ent.strikeCooldown--;
   if (ent.strikeFlash > 0) ent.strikeFlash--;
 
+  // Apply short-burst Power Strike lunge when action is pressed off cooldown
   if ((inputMask & INPUT_BITS.ACTION) && ent.strikeCooldown <= 0) {
     ent.strikeCooldown = SHOWDOWN_CONSTANTS.STRIKE_COOLDOWN;
     ent.strikeFlash = 10;
@@ -158,6 +166,7 @@ export function stepShowdownEntity(ent, inputMask = 0, mods = {}) {
   ent.vx *= mods.turbo ? 0.89 : SHOWDOWN_CONSTANTS.PADDLE_FRICTION;
   ent.vy *= mods.turbo ? 0.89 : SHOWDOWN_CONSTANTS.PADDLE_FRICTION;
 
+  // Enforce paddle speed cap and clamp within court boundaries
   const spd = Math.hypot(ent.vx, ent.vy);
   const baseCap = SHOWDOWN_CONSTANTS.PADDLE_MAX_SPEED * speedMult;
   const cap = ent.strikeFlash > 0 ? baseCap * 1.55 : baseCap;
@@ -170,6 +179,7 @@ export function stepShowdownEntity(ent, inputMask = 0, mods = {}) {
   ent.y = Math.max(ent.zone.minY, Math.min(ent.zone.maxY, ent.y + ent.vy));
 }
 
+// Re-center the puck and launch toward serveDirX after a goal reset
 function resetPuck(state, serveDirX = 1) {
   state.puck.x = ARENA_CENTER_X;
   state.puck.y = ARENA_CENTER_Y;
@@ -180,15 +190,18 @@ function resetPuck(state, serveDirX = 1) {
   state.puck.lastTouchedBy = null;
 }
 
+// Advance full Arena Showdown simulation by 1 fixed tick (60 Hz)
 export function stepShowdownWorld(state, inputsBySlot = {}) {
   const events = [];
   if (state.winner) return events;
   state.tick++;
 
+  // Update each player's paddle kinematics
   for (const slot of state.slots) {
     stepShowdownEntity(state.entities[slot], inputsBySlot[slot]?.mask || 0, state.mods);
   }
 
+  // Pause puck motion briefly after each scored goal
   if (state.resetTimer > 0) {
     state.resetTimer--;
     if (state.resetTimer === 0) {
@@ -316,6 +329,7 @@ export function stepShowdownWorld(state, inputsBySlot = {}) {
     }
   }
 
+  // Attribute scored goal to opponent and trigger round reset or match win
   if (concededSide) {
     const defenderSlot = state.slots.find((s) => state.entities[s].side === concededSide);
     let scorer = puck.lastTouchedBy;
@@ -357,6 +371,7 @@ export function stepShowdownWorld(state, inputsBySlot = {}) {
   return events;
 }
 
+// Serialize paddle states, puck state, and scoreboard for 60 Hz snapshots
 export function serializeShowdownSnapshot(state) {
   const entities = state.slots.map((slot) => {
     const e = state.entities[slot];

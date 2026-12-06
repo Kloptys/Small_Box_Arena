@@ -1,3 +1,4 @@
+// Author / Owner: Emre Eken
 /**
  * Small-Box Arena // Authoritative 60 Hz Session Wrapper for Arena Showdown (2 Players)
  */
@@ -34,6 +35,7 @@ export class ArcadeSession {
     this.ackSeq = {};
     this.heldInput = {};
 
+    // Initialize per-slot input queues and latest held input state
     for (const slot of this.state.slots) {
       this.inputQueues[slot] = [];
       this.lastQueuedSeq[slot] = 0;
@@ -42,6 +44,7 @@ export class ArcadeSession {
     }
   }
 
+  // Validate and queue ordered inputs from redundant CLIENT_INPUT payload
   enqueueClientInput(slot, packet) {
     if (!packet || !this.inputQueues[slot] || !Array.isArray(packet.inputs)) return;
 
@@ -49,6 +52,7 @@ export class ArcadeSession {
       .slice(0, 16)
       .filter((item) => item && typeof item === 'object' && Number.isFinite(item.seq));
 
+    // Sort oldest -> newest so dropped UDP ticks are recovered in order
     validInputs.sort((a, b) => a.seq - b.seq);
     for (const item of validInputs) {
       if (item.seq > this.lastQueuedSeq[slot]) {
@@ -62,6 +66,7 @@ export class ArcadeSession {
       }
     }
 
+    // Cap queue depth against bursty delivery while preserving ACTION bits
     while (this.inputQueues[slot].length > 5) {
       const dropped = this.inputQueues[slot].shift();
       if (this.inputQueues[slot].length > 0) {
@@ -71,8 +76,10 @@ export class ArcadeSession {
     }
   }
 
+  // Ignore action events (Showdown triggers Power Strike from ACTION input bit)
   handleActionEvent() {}
 
+  // Recreate Showdown state while preserving cumulative tick count
   restartMatch() {
     const prevTick = this.state.tick;
     for (const slot of this.state.slots) {
@@ -83,8 +90,10 @@ export class ArcadeSession {
     this.state.tick = prevTick;
   }
 
+  // Consume one input per slot, advance physics, and serialize snapshot
   step(serverTime) {
     const tickInputs = {};
+    // Pop next queued input per slot or repeat last held input
     for (const slot of this.state.slots) {
       const q = this.inputQueues[slot];
       if (q && q.length > 0) {

@@ -1,8 +1,5 @@
-/**
- * Small-Box Arena // Server Transport Layer Common Interface (PDF Section 3.3)
- * Ensures both WebSocket (TCP) and WebRTC DataChannel (UDP) sites share identical server logic
- * with consistent payload-size and message-rate protection.
- */
+// Author / Owner: Berke Arslan
+// Base client connection shared by WebSocket and WebRTC transports with packet size and rate limits.
 
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024; // 16 KB (SDP offers/answers < 5 KB, game packets < 1 KB)
 export const MAX_INCOMING_PKTS_PER_SEC = 240;  // 60 Hz inputs + actions + ping ≈ 65 pps; 240 gives safe burst margin
@@ -50,6 +47,7 @@ export class ServerClientConnection {
     return 'allow';
   }
 
+  // Serialize and send reliable control message over WebSocket
   sendControl(packetObj) {
     if (!this.ws || this.ws.readyState !== 1) return false;
     const raw = JSON.stringify(packetObj);
@@ -59,22 +57,28 @@ export class ServerClientConnection {
     return true;
   }
 
+  // Send real-time game packet (overridden by WebRTC DataChannel connection)
   sendGame(packetObj) {
     return this.sendControl(packetObj);
   }
 
+  // Return transport handshake payload (SDP offer for WebRTC; none for WebSocket)
   async prepareRoomOffer() {
     return undefined;
   }
 
+  // Hook invoked after initial ROOM_STATE delivery
   onRoomStateSent() {}
 
+  // Handle inbound WebRTC signaling message (overridden in WebRTC subclass)
   handleRtcSignal(_packet) {}
 
+  // Check whether game packet channel is ready to transmit
   isGameChannelReady() {
     return Boolean(this.ws && this.ws.readyState === 1);
   }
 
+  // Close underlying transport resources on disconnect
   cleanup() {
     try {
       if (this.ws && this.ws.readyState === 1) {
