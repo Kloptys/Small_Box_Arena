@@ -14,8 +14,8 @@
  */
 
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import WebSocket from 'ws';
-import nodeDataChannel from 'node-datachannel';
 import { INPUT_BITS } from '../shared/constants.js';
 import {
   buildActionEventPacket,
@@ -48,7 +48,7 @@ import { TransportClient } from '../public/js/net/transportClient.js';
 import SumoBumpersClient from '../public/js/games/sumoBumpersClient.js';
 import SymmetryClashClient from '../public/js/games/symmetryClashClient.js';
 
-const { PeerConnection } = nodeDataChannel;
+const require = createRequire(import.meta.url);
 
 // Pause helper for async network handshake and timing checks
 function sleep(ms) {
@@ -520,7 +520,7 @@ async function testLiveWebSocketSite() {
 }
 
 // [Author: Berke Arslan] Connect a headless node-datachannel peer over WS signaling
-async function connectWebRtcPeerClient(port, joinPacket) {
+async function connectWebRtcPeerClient(port, joinPacket, PeerConnection) {
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   await new Promise((r) => ws.once('open', r));
 
@@ -605,13 +605,24 @@ async function connectWebRtcPeerClient(port, joinPacket) {
 // [Author: Berke Arslan] Test [5/8]: Live 60 Hz WebRTC UDP DataChannel handshake & traffic
 async function testLiveWebRtcSite() {
   console.log('▶ [5/8] Testing Live WebRTC DataChannel (UDP Unordered/Unreliable) Site at 60 Hz...');
+  let PeerConnection;
+  try {
+    const ndc = require('node-datachannel');
+    PeerConnection = ndc.PeerConnection || ndc.default?.PeerConnection;
+  } catch (err) {
+    if (String(err.message).includes('Uygulama Denetimi') || String(err.message).includes('Application Control')) {
+      console.log('  ⚠ Skipped native C++ addon test due to Windows Smart App Control policy on unsigned .node binary.');
+      return;
+    }
+    throw err;
+  }
   const server = createSmallBoxServer({ transportMode: 'webrtc', port: 0 });
   const port = await server.start();
 
   try {
-    const c1 = await connectWebRtcPeerClient(port, buildJoinRoomPacket('', true));
+    const c1 = await connectWebRtcPeerClient(port, buildJoinRoomPacket('', true), PeerConnection);
     assert.ok(c1.roomState.offer?.sdp, 'WebRTC site ROOM_STATE must include server SDP offer');
-    const c2 = await connectWebRtcPeerClient(port, buildJoinRoomPacket(c1.roomState.roomCode, false));
+    const c2 = await connectWebRtcPeerClient(port, buildJoinRoomPacket(c1.roomState.roomCode, false), PeerConnection);
 
     // Start match over WS control plane
     c1.ws.send(

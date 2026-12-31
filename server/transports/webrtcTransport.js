@@ -2,12 +2,21 @@
 // WebRTC server transport: handles room signaling over WebSocket and sends real-time game data
 // over an unordered, unreliable UDP DataChannel (no Head-of-Line blocking).
 
+import { createRequire } from 'node:module';
 import { WebSocketServer } from 'ws';
-import nodeDataChannel from 'node-datachannel';
 import { buildRtcSignalPacket, PACKET_TYPES, safeParsePacket } from '../../shared/protocol.js';
 import { MAX_WS_PAYLOAD_BYTES, ServerClientConnection } from './transportInterface.js';
 
-const { PeerConnection } = nodeDataChannel;
+const require = createRequire(import.meta.url);
+let cachedPeerConnection = null;
+
+function getPeerConnectionClass() {
+  if (!cachedPeerConnection) {
+    const ndc = require('node-datachannel');
+    cachedPeerConnection = ndc.PeerConnection || ndc.default?.PeerConnection;
+  }
+  return cachedPeerConnection;
+}
 
 const DEFAULT_ICE_SERVERS = (process.env.STUN_SERVERS || 'stun:stun.l.google.com:19302')
   .split(',')
@@ -42,6 +51,7 @@ class WebRtcClientConnection extends ServerClientConnection {
       maxMessageSize: 65536
     };
 
+    const PeerConnection = getPeerConnectionClass();
     this.pc = new PeerConnection(`sba-${this.id}`, rtcConfig);
 
     return new Promise((resolve, reject) => {

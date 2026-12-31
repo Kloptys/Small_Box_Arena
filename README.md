@@ -1,6 +1,28 @@
 # Small-Box Arena
 
+![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=nodedotjs&logoColor=white)
+![Transport](https://img.shields.io/badge/Transport-WebSocket%20(TCP)%20vs.%20WebRTC%20(UDP)-3b82f6)
+![Tick Rate](https://img.shields.io/badge/Authoritative%20Server-60%20Hz-10b981)
+![Tests](https://img.shields.io/badge/Automated%20Tests-8%2F8%20Passing-22c55e)
+
 Small-Box Arena, Başkent Üniversitesi Bilgisayar Mühendisliği Bölümü BİL499 Bilgisayar Ağları dersi kapsamında Grup 11 tarafından geliştirilen, tarayıcı tabanlı çok oyunculu bir gerçek zamanlı aksiyon platformudur. Aynı 60 Hz otoriter Node.js sunucu mantığı ve ortak 2B fizik motoru iki ayrı taşıma katmanıyla ayağa kalkar: biri güvenilir ve sıralı TCP tabanlı **WebSocket** (`PORT=3001`), diğeri sıralamasız ve yeniden iletimsiz UDP tabanlı **WebRTC DataChannel** (`PORT=3002`, UDP `40000–40100`). Amaç, yapay gecikme ve paket kaybı altında TCP satır başı tıkanıklığı (Head-of-Line blocking) ile UDP paket kaybı toleransını aynı oyun üzerinde birebir ölçmektir.
+
+## Ekran Görüntüleri
+
+| Lobi ve Oyun Seçim Menüsü | Canlı Oyun Arenası ve `F3` Ağ Tanılama Katmanı |
+| :---: | :---: |
+| ![Ana Menü](docs/main_menu.png) | ![Oyun İçi ve F3 Telemetri](docs/in_game.png) |
+
+## Proje Ekibi ve Modül Sorumlulukları
+
+| Ekip Üyesi | Ana Sorumluluk Alanı |
+| :--- | :--- |
+| **Berke Arslan** | Çift Taşıma Katmanı Mimarisi (**WebSocket TCP** vs. **WebRTC UDP DataChannel**) ve VPS Sunucu Dağıtımı (`Nginx`, `systemd`, `UFW`) |
+| **Çağan Kırmızı** | İstemci Tarafı Tahmin (*Client-Side Prediction*), Sunucu Uzlaştırması ve 250 ms Gecikme Telafisi (*Lag Compensation*) |
+| **Emre Eken** | 60 Hz Otoriter Oyun Sunucusu Döngüsü, Oda Yönetimi ve Ortak Fizik Çekirdeği |
+| **Mert Cimbar** | Uzak Varlık Enterpolasyonu (*Hermite Interpolation*), HTML5 Canvas Çizimi ve Ses/Efekt Sistemi |
+| **Furkan Çelik** | Ağ Emülasyonu (`tc netem`), `F3` Canlı Telemetri Katmanı ve Deneysel Performans Analizi |
+| **Selin Koç** | *Symmetry Clash* Oyun Mekaniği, Lobi Arayüzü (UI/UX) ve Wireshark / Bant Genişliği Analizi |
 
 ## Depo belgeleri
 
